@@ -21,13 +21,12 @@ The generated frames come from **MihawkGen**, a small neural network that runs o
 
 ## Installation
 
-1. **Copy the files over FTP.** Copy everything inside `install/data/` to `/data/` on the PS5, so you end up with:
-   ```
-   /data/lpz/bin/lpz_boot3.elf
-   /data/lpz/bin/lpz_mihawk.elf
-   ```
-2. **Add the launcher.** In PS5 Payload Manager, add `install/payload/lpz_framegen.elf` as a local payload and enable it for autoload. Put it **after** kstuff and elfldr in the autoload order.
-3. **Restart the console** (or load the payloads once by hand), **then start GTA VI.** Always start the game *after* LPZ Framegen is loaded.
+LPZ Framegen is a single file: `lpz_framegen.elf`.
+
+1. **Add it to PS5 Payload Manager** as a local payload and enable it for autoload. Put it **after** kstuff and elfldr in the autoload order.
+2. **Restart the console** (or load it once by hand), **then start GTA VI.** Always start the game *after* LPZ Framegen is loaded.
+
+No FTP copying is needed. If you installed an earlier build, you can delete the old `/data/lpz/bin/` folder.
 
 When you load into the game you will see *"LPZ Framegen: waiting for the game to load"*, followed a few seconds later by *"LPZ Framegen: ready - frame generation ON"*.
 
@@ -93,7 +92,7 @@ Remove LPZ Framegen from PS5 Payload Manager and delete the `/data/lpz/` folder.
 - `source/vg`: Guard and the game-vector shaders.
 - `source/lsfg/mklsfg.py`: builds the GPU sequence (`LSFG_MIHAWK=1 LSFG_NAME=MG python mklsfg.py`).
 - `source/boot3`: prepares the game at launch (third display buffer and memory, resolution, graphics settings, close and weather fixes).
-- `source/auto`: the resident launcher.
+- `source/auto`: the resident launcher. It embeds the other two payloads, so the release is a single elf: build boot3 and the injector first, then the launcher with `-DBOOT3_ELF=<path to lpz_boot3.elf> -DMIHAWK_ELF=<path to lpz_mihawk.elf>`.
 
 Shaders are compiled for gfx1030 with Mesa RADV (see `compile.sh`). The payloads build with the [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk): set `PS5_PAYLOAD_SDK` and compile the injector with `-DMODE=2 -DAUTO -DNO_LSFG`.
 

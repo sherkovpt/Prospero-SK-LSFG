@@ -1,7 +1,8 @@
 /* Menoli auto - maestro residente da frame gen do GTA VI.
  * Fica rodando: dispara o boot3 (espera o jogo abrir e aplica heap + 3o buffer na abertura) e,
  * quando o 3o buffer estiver registrado, dispara o MihawkGen (ligado ate o jogo fechar).
- * Os ELFs ficam em /data/lpz/bin/ e sao enviados ao carregador local (127.0.0.1:9021). */
+ * Um elf so: o boot3 e o MihawkGen vao embutidos aqui (.incbin) e sao enviados da memoria ao carregador local
+ * (127.0.0.1:9021). Nada precisa ficar em /data/lpz/bin. */
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
@@ -41,15 +42,21 @@ static intptr_t sym(pid_t pid, const char *lib, const char *name) {
 #include <arpa/inet.h>
 static FILE *g_log;
 static void logf2(const char *msg) { if (g_log) { fprintf(g_log, "%s\n", msg); fflush(g_log); } }
-/* manda um ELF para o carregador local (elfldr) */
-static int launch(const char *path) {
-  FILE *e = fopen(path, "rb"); if (!e) return -1;
-  int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) { fclose(e); return -2; }
+/* os dois payloads embutidos (caminhos passados pelo build: -DBOOT3_ELF / -DMIHAWK_ELF) */
+#define STR2(x) #x
+#define STR(x) STR2(x)
+#define EMBED(name, file) __asm__(".section .rodata\n.balign 16\n.global " #name "\n" #name ":\n.incbin \"" file "\"\n" \
+  ".global " #name "_end\n" #name "_end:\n.previous\n"); extern const unsigned char name[], name##_end[];
+EMBED(elf_boot3, STR(BOOT3_ELF))
+EMBED(elf_mihawk, STR(MIHAWK_ELF))
+/* manda um ELF (da memoria) para o carregador local (elfldr) */
+static int launch(const unsigned char *p, const unsigned char *end) {
+  int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return -2;
   struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(9021); a.sin_addr.s_addr = htonl(0x7f000001);
-  if (connect(s, (struct sockaddr *)&a, sizeof a)) { close(s); fclose(e); return -3; }
-  static char buf[65536]; size_t n; int rc = 0;
-  while ((n = fread(buf, 1, sizeof buf, e)) > 0) if (write(s, buf, n) != (ssize_t)n) { rc = -4; break; }
-  close(s); fclose(e); return rc;
+  if (connect(s, (struct sockaddr *)&a, sizeof a)) { close(s); return -3; }
+  int rc = 0;
+  while (p < end) { size_t n = end - p > 65536 ? 65536 : (size_t)(end - p); ssize_t w = write(s, p, n); if (w <= 0) { rc = -4; break; } p += w; }
+  close(s); return rc;
 }
 static int third_buffer_ready(pid_t pid) {
   uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C7F00, &st, 4); return st == 2;
@@ -75,7 +82,7 @@ int main(void) {
     char line[160];
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */
     while (find_game() > 0) sleep(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
-    int r = launch("/data/lpz/bin/lpz_boot3.elf");
+    int r = launch(elf_boot3, elf_boot3_end);
     snprintf(line, sizeof line, "ciclo %d: boot3 disparado rc=%d", ciclo, r); logf2(line);
     if (r) { sleep(10); continue; }
     /* 2. espera o jogo abrir e o 3o buffer ser registrado */
@@ -89,7 +96,7 @@ int main(void) {
     if (ok) {
       sleep(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {
-        r = launch("/data/lpz/bin/lpz_mihawk.elf");
+        r = launch(elf_mihawk, elf_mihawk_end);
         snprintf(line, sizeof line, "ciclo %d: frame gen disparada rc=%d", ciclo, r); logf2(line);
       }
     } else {
