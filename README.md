@@ -13,6 +13,8 @@ The generated frames come from **MihawkGen**, a small neural network that runs o
 | Game | GTA VI **PPSA38500, version 01.002.001**. Other regions or versions are untested and will most likely not work. |
 | Display | A 60 Hz TV or monitor. |
 
+**On a PS5 Pro?** Check out [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) by Sword, with 40 → 120 frame generation for the Pro.
+
 ## Installation
 
 1. **Copy the files over FTP.** Copy everything inside `install/data/` to `/data/` on the PS5, so you end up with:
