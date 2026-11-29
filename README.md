@@ -2,6 +2,10 @@
 
 Frame generation for **Grand Theft Auto VI** on a jailbroken **base PS5**: the game runs at a locked 30 FPS and LPZ Framegen inserts a generated frame between every two real ones, so the TV gets **60 frames per second**.
 
+![GTA VI running with LPZ Framegen on a base PS5](assets/demo.gif)
+
+*Captured on a base PS5 with the console's own recorder. GIFs can't show 60 FPS: the full 60 FPS video is in the [v1.0 release](https://github.com/Lilpez/LPZ-Framegen/releases/tag/v1.0).*
+
 The generated frames come from **MihawkGen**, a small neural network that runs on the PS5's own GPU. On top of it, **Guard** checks every generated pixel against the game's own motion vectors and depth. Pixels the network got wrong (ghosting behind the car, trails behind fast objects, a broken HUD) are replaced with the real image. The HUD, minimap and subtitles stay sharp and in place.
 
 ## Requirements
@@ -39,6 +43,8 @@ LPZ Framegen does not need any other FPS unlocker. When the game starts, it appl
 Each change is applied only if the game code matches the expected bytes, so a different game version is left untouched. **Do not run another FPS unlocker together with LPZ Framegen**: if one is detected, a notification asks you to remove it from autoload.
 
 ## Using it
+
+![The LPZ Framegen in-game menu](assets/menu.jpg)
 
 | Shortcut (hold) | Action |
 | --- | --- |
