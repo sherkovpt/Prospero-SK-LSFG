@@ -17,6 +17,8 @@ The generated frames come from **MihawkGen**, a small neural network that runs o
 | Game | GTA VI **PPSA38500, version 01.002.001**. Other regions or versions are untested and will most likely not work. |
 | Display | A 60 Hz TV or monitor, with **HDR off** (see below). |
 
+**Help test it!** LPZ Framegen has only been tested on one console so far. If you try it, please fill a quick [test report](https://github.com/Lilpez/LPZ-Framegen/issues/new?template=test-report.yml), whether it worked or not.
+
 **On a PS5 Pro?** Check out [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) by Sword, with 40 → 120 frame generation for the Pro.
 
 ## Installation
