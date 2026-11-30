@@ -57,7 +57,17 @@ struct mh_state {
   /* captura (diagnostico): secao da lista que so roda quando cap_req; fora disso vira NOP */
   uint32_t slot_cap[8][2];                /* [slot]: posicao e tamanho (palavras) da secao */
   uint32_t cap_req, cap_done;
+  /* quadro extra (Private): quando o jogo atrasa, 2 quadros gerados (t = 1/3 no 3o buffer, 2/3 no 4o) em vez de 1.
+   * Listas proprias em va + off_dbl + k * MH_DBL_SLOT (as 8 listas normais ficam como estao). */
+  uint64_t off_dbl, dbl_ticks;           /* dbl_ticks: uma atualizacao da tela (16,67 ms) em rdtsc */
+  int64_t dbl_acc;                       /* saldo: tempo do jogo - tempo coberto pelas trocas enviadas (rdtsc) */
+  uint32_t dbl_words[2], dbl_ov[2][4];
+  int32_t gen_idx2, dbl_on;              /* gen_idx2: indice do 4o buffer (-1 = nao ha) */
+  uint32_t dbl_pend_max, dbl_frames;     /* so dobra se a fila estiver em ate dbl_pend_max trocas pendentes */
   uint8_t ui[MH_UI_BYTES];               /* copiado para va + MH_OFF_UI a cada quadro */
 };
 #define MH_STG_SIZE 0x100000ULL
+#define MH_DBL_SLOT 0x10000ULL
+#define MH_OFF_DBL 0x100000ULL           /* listas duplas (2 x 64 KB) */
+#define MH_OFF_DBL_TABLES 0x120000ULL    /* tabelas dos passes que escrevem no 4o buffer */
 _Static_assert(sizeof(struct mh_state) <= 0xF00, "estado grande demais");

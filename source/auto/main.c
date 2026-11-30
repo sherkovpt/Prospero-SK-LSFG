@@ -58,8 +58,9 @@ static int launch(const unsigned char *p, const unsigned char *end) {
   while (p < end) { size_t n = end - p > 65536 ? 65536 : (size_t)(end - p); ssize_t w = write(s, p, n); if (w <= 0) { rc = -4; break; } p += w; }
   close(s); return rc;
 }
-static int third_buffer_ready(pid_t pid) {
-  uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C7F00, &st, 4); return st == 2;
+/* estado da rotina do 3o buffer (boot3): 2 = pronto, 3 = jogo em HDR (nada acrescentado; frame gen nao roda em HDR ainda) */
+static uint32_t third_buffer_state(pid_t pid) {
+  uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C7F00, &st, 4); return st;
 }
 /* o desbloqueador (gtavi-unlockfps: FPS 30, resolucao, sombras, volumetricos, motion blur, correcoes) ja roda? */
 static int unlocker_running(void) {
@@ -91,9 +92,18 @@ int main(void) {
     int ok = 0;
     /* rede de seguranca: o boot3 congela o jogo (SIGSTOP) para aplicar as correcoes; se ele cair no meio, o jogo
      * ficaria parado para sempre. Nos primeiros 30 s, manda SIGCONT a cada segundo (sem efeito se ja esta rodando). */
-    for (int t = 0; t < 600 && find_game() == pid; t++) { if (t >= 3 && t < 30) kill(pid, SIGCONT); if (third_buffer_ready(pid)) { ok = 1; break; } sleep(1); }
-    snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d", ciclo, pid, ok); logf2(line);
-    if (ok) {
+    int hdr = 0;
+    for (int t = 0; t < 600 && find_game() == pid; t++) {
+      if (t >= 3 && t < 30) kill(pid, SIGCONT);
+      uint32_t st = third_buffer_state(pid);
+      if (st == 2) { ok = 1; break; }
+      if (st == 3) { hdr = 1; break; }
+      sleep(1);
+    }
+    snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr=%d", ciclo, pid, ok, hdr); logf2(line);
+    if (hdr) {
+      notify("LPZ Framegen: HDR is not supported yet - turn off HDR in PS5 settings");
+    } else if (ok) {
       sleep(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {
         r = launch(elf_mihawk, elf_mihawk_end);

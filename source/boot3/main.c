@@ -20,7 +20,11 @@
 #include <unistd.h>
 #include <time.h>
 #include <ps5/kernel.h>
+#ifdef FOUR_BUF
+#include "cave4.h"   /* versao Private: 3o e 4o buffer (quadro extra quando o jogo atrasa) */
+#else
 #include "cave.h"
+#endif
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
@@ -33,7 +37,11 @@ static void notify(const char *msg) {
 #define HEAP_IMM        (BASE + 0x3e0fb70)   /* b8 50350000 (Pro) bb 802d0000 (base) */
 #define HEAP_CREATED    (BASE + 0xe3d1f20)   /* qword: paginas do heap, 0 ate ser criado */
 #define HEAP_PAGES_STOCK 0x2d80u             /* 728 MB em paginas de 64 KB */
+#ifdef FOUR_BUF
+#define POOL_CUT         0xA000000ULL        /* 160 MB: 2 buffers de tela (64) + MihawkGen (94) */
+#else
 #define POOL_CUT         0x8000000ULL        /* 128 MB tirados do pool principal */
+#endif
 static const uint8_t STOCK[10] = {0xb8, 0x50, 0x35, 0x00, 0x00, 0xbb, 0x80, 0x2d, 0x00, 0x00};
 
 static FILE *g_log;
@@ -122,9 +130,12 @@ static const struct fix_site WEATHER_FIX[] = {
 /* graficos para a frame gen (enderecos do GTA VI 01.002.001; so aplica se o original bater):
  *   motion blur desligado (o borrao estraga o quadro gerado), sombras e volumetricos mais leves (folga de GPU
  *   para a frame gen manter os 30 FPS do jogo). Achados publicados pelo GTA VI FPS Unlocker (leomars32012-cyber). */
-static const struct fix_site GFX_FIX[] = {
+static const struct fix_site MB_FIX[] = {
   {0x4067792u, 6, {0x8a,0x80,0x28,0x05,0x00,0x00}, {0x30,0xc0,0x90,0x90,0x90,0x90}},   /* motion blur: mov al,[rax+0x528] -> xor al,al */
   {0x64bbf36u, 6, {0x8a,0x80,0x28,0x05,0x00,0x00}, {0x30,0xc0,0x90,0x90,0x90,0x90}},   /* motion blur (2o) */
+};
+/* modo Performance (padrao; menu: Graphics): sombras e volumetricos mais leves. Native: como o jogo vem */
+static const struct fix_site GFX_FIX[] = {
   {0x3f74417u, 6, {0x8b,0x83,0x64,0x0c,0x00,0x00}, {0xb8,0x01,0x00,0x00,0x00,0x90}},   /* sombras: mapa tier 1 (1280) */
   {0x3f741b9u, 6, {0x8b,0x83,0xa8,0x0d,0x00,0x00}, {0x31,0xc0,0x90,0x90,0x90,0x90}},   /* volumetricos (raymarch) tier 0 */
   {0x3f741c5u, 6, {0x8b,0x83,0xa4,0x0d,0x00,0x00}, {0x31,0xc0,0x90,0x90,0x90,0x90}},   /* volumetricos (luz) tier 0 */
@@ -137,6 +148,11 @@ static int read_res_pct(void) {   /* "res_pct=" no config do LPZ (menu: Render r
   int v = 60; FILE *c = fopen("/data/lpz/config.txt", "r");
   if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "res_pct=", 8)) v = atoi(l + 8); fclose(c); }
   return v >= 50 && v <= 67 ? v : 60;
+}
+static int read_native_gfx(void) {   /* "graficos_nativos=1" no config do LPZ (menu: Graphics = Native) */
+  int v = 0; FILE *c = fopen("/data/lpz/config.txt", "r");
+  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "graficos_nativos=", 17)) v = atoi(l + 17); fclose(c); }
+  return v != 0;
 }
 static void build_res_fix(int pct) {
   float f = pct / 100.0f; uint32_t b; memcpy(&b, &f, 4);
@@ -189,7 +205,9 @@ int main(void) {
   if (r != 0) { int frozen = !kill(pid, SIGSTOP);         /* correcoes do jogo (do desbloqueador) */
     apply_fix_group(pid, CLOSE_FIX, 1, "close_fix (fechar o jogo)");
     apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
-    apply_fix_group(pid, GFX_FIX, 5, "graficos (motion blur, sombras, volumetricos)");
+    apply_fix_group(pid, MB_FIX, 2, "motion blur");
+    if (read_native_gfx()) fprintf(g_log, "graficos: nativos (sombras e volumetricos como o jogo vem)\n");
+    else apply_fix_group(pid, GFX_FIX, 3, "graficos (sombras, volumetricos)");
     int pct = read_res_pct(); build_res_fix(pct);
     fprintf(g_log, "resolucao interna: %d%%\n", pct);
     apply_fix_group(pid, &g_res_fix, 1, "resolucao interna (TAA2U)");

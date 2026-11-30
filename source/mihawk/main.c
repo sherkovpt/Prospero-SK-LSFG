@@ -67,7 +67,8 @@ static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
 }
 
 /* ---------------------------------------------------------------- descritores GFX10 */
-static uint64_t g_va, g_game[2], g_gen;   /* g_gen: 3o buffer de tela (boot3) */
+static uint64_t g_va, g_game[2], g_gen;
+static uint32_t g_disp_fmt = 56;   /* buffers de tela: 56 = 8_8_8_8 (SDR, formato 28 do jogo); 50 = 2_10_10_10 (HDR, formato 24) */   /* g_gen: 3o buffer de tela (boot3) */
 static uint64_t img_addr(int i) { return g_va + MP_OFF_IMAGES + MP_IMAGES[i].off; }
 static void tdesc(uint32_t *d, uint64_t addr, uint32_t w, uint32_t h, uint32_t layers, uint32_t fmt, uint32_t sw) {
   d[0] = (uint32_t)(addr >> 8);
@@ -79,9 +80,9 @@ static void tdesc(uint32_t *d, uint64_t addr, uint32_t w, uint32_t h, uint32_t l
 static void image_desc(uint32_t *d, int img, int k) {
   if (img == MP_GAME_PREV || img == MP_GAME_CUR) {             /* buffer de tela do jogo: 4K, R_X */
     uint64_t a = img == MP_GAME_PREV ? g_game[1 - k] : g_game[k];
-    tdesc(d, a, 3840, 2160, 1, 56, 27);
+    tdesc(d, a, 3840, 2160, 1, g_disp_fmt, 27);
   } else if (img == MP_IMG_OUT) {                                /* 3o buffer de tela (nosso) */
-    tdesc(d, g_gen, 3840, 2160, 1, 56, 27);
+    tdesc(d, g_gen, 3840, 2160, 1, g_disp_fmt, 27);
   } else {
     const struct mp_image *im = &MP_IMAGES[img];
     tdesc(d, img_addr(img), im->w, im->h, im->layers, im->fmt, 0);
@@ -264,25 +265,58 @@ static void pace_report(FILE *f, struct mh_state *s) {
 /* contador continuo de tropecos: entrega do jogo que nao virou exatamente 2 trocas na tela (com a frame gen ligada,
  * cada quadro do jogo = gerado + real; 3 + 1 = um quadro 50 ms e o seguinte 16,7 ms). Relatorio a cada 30 s. */
 static uint32_t g_tr_last; static uint64_t g_tr_n, g_tr_bad;
+/* detalhe de cada tropeco (para achar a causa): ate 40 linhas por relatorio de 30 s, em /data/lpz/tropecos.txt
+ *   jogo_ms  = intervalo entre esta entrega do jogo e a anterior (33,3 = normal; maior = o proprio jogo atrasou)
+ *   antes_ms = o intervalo da entrega anterior;  trocas = trocas na tela entre as duas (2 = certo)
+ *   pend/pos = quadros pendentes na fila ao chegar / depois do limitador;  espera = us que o limitador segurou
+ *   gcq      = estado da fila de comandos do jogo;  tela = buffer na tela */
+static FILE *g_trf; static uint32_t g_trf_lines, g_dbl_last;
+/* tempo do jogo entre entregas, separado por frame gen [0] desligada / [1] ligada: total, atrasadas (> 34,5 ms) e soma */
+static uint64_t g_it_n[2], g_it_late[2]; static double g_it_sum[2], g_it_max[2];
 static void trip_sample(struct mh_state *s) {
-  if (!s->fg_on || s->ring_i < 2) { g_tr_last = s->ring_i; return; }
-  uint32_t from = s->ring_i - g_tr_last > 31 ? s->ring_i - 31 : g_tr_last;
+  if (s->ring_i < 3) { g_tr_last = s->ring_i; return; }
+  if (!g_tsc_mhz) { uint64_t a0 = rd_tsc(); usleep(200000); g_tsc_mhz = (rd_tsc() - a0) / 200000.0; }
+  uint32_t from = s->ring_i - g_tr_last > 30 ? s->ring_i - 30 : g_tr_last;
+  int on = s->fg_on ? 1 : 0;
   for (uint32_t i = from + 1; i < s->ring_i; i++) {
-    uint32_t a = (i - 1) & 31, b = i & 31;
+    uint32_t a = (i - 1) & 31, b = i & 31, z = (i - 2) & 31;
+    double ms = (s->ring[b].tsc - s->ring[a].tsc) / g_tsc_mhz / 1000.0;
+    if (ms > 0 && ms < 200) { g_it_n[on]++; g_it_sum[on] += ms; if (ms > 34.5) g_it_late[on]++; if (ms > g_it_max[on]) g_it_max[on] = ms; }
+    if (!on) continue;
     uint64_t d = s->ring[b].flips - s->ring[a].flips;
-    g_tr_n++; if (d != 2) g_tr_bad++;
+    g_tr_n++;
+    if (d != 2) {
+      g_tr_bad++;
+      if (g_trf && g_trf_lines < 40) {
+        g_trf_lines++;
+        fprintf(g_trf, "jogo_ms=%.1f antes_ms=%.1f trocas=%lu pend=%u pos=%u espera=%u gcq=%u tela=%u\n",
+                (s->ring[b].tsc - s->ring[a].tsc) / g_tsc_mhz / 1000.0, (s->ring[a].tsc - s->ring[z].tsc) / g_tsc_mhz / 1000.0,
+                d, s->ring[b].pending, s->ring[b].pend_after, s->ring[b].wait_us, s->ring[b].gcq, s->ring[b].curbuf);
+      }
+    }
   }
   g_tr_last = s->ring_i - 1;
 }
 static void trip_report(FILE *f, int t, struct mh_state *s) {
+  for (int k = 0; k < 2; k++) if (g_it_n[k]) {
+    fprintf(f, "t=%d tempo do jogo (frame gen %s): media %.1f ms, max %.1f ms, atrasados %.1f%% (%lu de %lu)\n", t, k ? "LIGADA" : "desligada",
+            g_it_sum[k] / g_it_n[k], g_it_max[k], 100.0 * g_it_late[k] / g_it_n[k], g_it_late[k], g_it_n[k]);
+    g_it_n[k] = g_it_late[k] = 0; g_it_sum[k] = g_it_max[k] = 0;
+  }
   if (!g_tr_n) return;
-  fprintf(f, "t=%d tropecos: %lu em %lu quadros do jogo (%.1f%%), fila_max=%d\n", t, g_tr_bad / 2, g_tr_n, 100.0 * g_tr_bad / 2 / g_tr_n, s->fila_max);
+  fprintf(f, "t=%d tropecos: %lu em %lu quadros do jogo (%.1f%%), fila_max=%d, quadros extras: %u\n", t, g_tr_bad / 2, g_tr_n, 100.0 * g_tr_bad / 2 / g_tr_n, s->fila_max, s->dbl_frames - g_dbl_last);
+  g_dbl_last = s->dbl_frames;
+  if (!g_trf) g_trf = fopen("/data/lpz/tropecos.txt", "w");
+  if (g_trf) { fprintf(g_trf, "--- t=%d: %lu de %lu entregas fora de 2 trocas, fila_max=%d\n", t, g_tr_bad, g_tr_n, s->fila_max); fflush(g_trf); }
+  g_trf_lines = 0;
   g_tr_n = g_tr_bad = 0;
 }
 /* publica no estado do jogo as listas (slots) e liga (stage 5) */
 static void pipe_publish(pid_t pid, struct mh_state *s) {
 #define PUB(field) kernel_proc_copyin(pid, &s->field, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, field), sizeof s->field)
   PUB(slot_words); PUB(slot_ov); PUB(slot_rc); PUB(slot_cap); PUB(off_stream); PUB(off_ui); PUB(nvar); PUB(solo0); PUB(pipe_kind);
+  s->dbl_pend_max = g_set.fila > 0 ? (uint32_t)g_set.fila : 4;   /* quadro extra: so com a fila ate o nivel normal */
+  PUB(off_dbl); PUB(dbl_words); PUB(dbl_ov); PUB(gen_idx2); PUB(dbl_ticks); PUB(dbl_pend_max); PUB(dbl_on);
   uint32_t z = 0; kernel_proc_copyin(pid, &z, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, hist), 4);
   apply_live(pid); ui_push(pid);
   int32_t st = 5; kernel_proc_copyin(pid, &st, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, stage), 4);
@@ -335,6 +369,7 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
            (!g_lp->init || upload(pid, lp_img_addr(g_lp->init_img), g_lp->init, g_lp->init_len, f, "pesos") == 0);
   if (ok) { uint32_t a[4]; kernel_proc_copyout(pid, g_va, a, 16); ok = !memcmp(a, code, 16); fprintf(f, "conferencia ok=%d\n", ok); }
   free(code); free(tables); free(streams);
+  if (ok && s->pipe_kind == 9) lp_dbl_setup(pid, f, s);   /* quadro extra (so com o 4o buffer) */
   if (ok) pipe_publish(pid, s);
   return ok;
 }
@@ -503,6 +538,7 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
       s->slot_words[6 + k] = lp_build_stream((uint32_t *)(streams + (6 + k) * MH_STREAM_SLOT), k, 0, 1, s->slot_ov[6 + k], &ovn, s->slot_cap[6 + k]);
     }
     ok = upload(pid, g_va + g_lp->off_stream, streams, 8 * MH_STREAM_SLOT, f, "listas") == 0;
+    if (ok && s->pipe_kind == 9) lp_dbl_setup(pid, f, s);
     if (ok) pipe_publish(pid, s);
   }
   free(tables); free(streams);
@@ -636,10 +672,21 @@ int main(void) {
   s.fila_max = g_set.fila; s.fg_on = g_set.fg;
   s.mask_c1 = COMBOS[g_set.c_menu].mask; s.mask_c2 = COMBOS[g_set.c_fg].mask;
   for (int i = 0; i < 2; i++) g_game[i] = kernel_proc_getlong(pid, BASE + 0xE3BEE20 + i * 32);
-  uint32_t gst[4]; kernel_proc_copyout(pid, BASE + 0xE7C7F00, gst, sizeof gst);
+  uint32_t gst[10]; kernel_proc_copyout(pid, BASE + 0xE7C7F00, gst, sizeof gst);
   g_gen = *(uint64_t *)&gst[2]; s.gen_idx = (int32_t)gst[1];
-  fprintf(f, "3o buffer: estado=%u indice=%u va=%#lx\n", gst[0], gst[1], g_gen);
+  fprintf(f, "3o buffer: estado=%u indice=%u va=%#lx; buffers nossos=%u (4o: indice %u, va %#lx)\n", gst[0], gst[1], g_gen,
+          gst[9], gst[9] == 2 ? gst[1] + 1 : 0, gst[9] == 2 ? g_gen + 0x2000000 : 0);
   if (gst[0] != 2 || !g_gen) { fclose(f); notify("LPZ Framegen: start the game with lpz_boot3 loaded"); return 1; }
+  /* quadro extra: so com o 4o buffer (boot3 da Private). Conta corrente da tela em unidades de 1 atualizacao (16,67 ms) */
+  s.gen_idx2 = -1;
+  if (gst[9] == 2) {
+    /* desligado por padrao: com a GPU no limite (cidade), a rede 2x atrasou o jogo (35 -> 36,6 ms) e piorou.
+     * Para testar: criar /data/lpz/quadro_extra */
+    g_gen2 = g_gen + 0x2000000; s.gen_idx2 = (int32_t)gst[1] + 1; s.dbl_on = !access("/data/lpz/quadro_extra", F_OK);
+    uint64_t a0 = rd_tsc(); usleep(200000); g_tsc_mhz = (rd_tsc() - a0) / 200000.0;
+    s.dbl_ticks = (uint64_t)(16.6667 * 1000.0 * g_tsc_mhz);
+    fprintf(f, "quadro extra: ligado (relogio %.1f MHz, conta corrente da tela)\n", g_tsc_mhz);
+  }
   if (!s.fn_dmsize || !s.fn_alloc || !s.fn_map || !s.fn_munmap || !s.fn_release || !s.fn_submit || !s.fn_setflip || !s.fn_mmap || !s.fn_wait || !g_game[0] || !g_game[1]) {
     fclose(f); notify("LPZ Framegen: unresolved symbol"); return 1;
   }
@@ -665,6 +712,11 @@ int main(void) {
   int i;
   for (i = 0; i < 50; i++) { usleep(100000); RD(); if (s.stage == 3 || s.stage < 0) break; }
   fprintf(f, "alocacao: stage=%d fmt=%d rc_alloc=%#x rc_map=%#x va=%#lx stg=%#lx\n", s.stage, s.fmt, s.rc_alloc, s.rc_map, s.va, s.stg);
+  g_disp_fmt = s.fmt == 24 ? 50u : 56u;
+  if (s.fmt == 24) {   /* HDR: o jogo muda os buffers de tela (10 bits, comprimidos) e as texturas internas: nao liga */
+    fprintf(f, "HDR ligado: frame gen nao suportada ainda\n");
+    notify("LPZ Framegen: HDR is not supported yet - turn off HDR in PS5 settings");
+  }
   g_stg = s.stg;
   if (s.stage == 3 && g_stg) {   /* teste da area de passagem: 64 bytes ida e volta */
     uint8_t t1[64], t2[64]; for (int j = 0; j < 64; j++) t1[j] = (uint8_t)(j * 7 + 1);

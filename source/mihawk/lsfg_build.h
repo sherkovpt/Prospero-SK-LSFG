@@ -25,13 +25,14 @@ static const struct lp_pipe *const LP_PIPES[] = {&LP50, &LP65, &LP75, &LQ50, &LP
 static const struct lp_pipe *g_lp = &MG;
 
 static uint64_t lp_img_addr(int i) { return g_va + g_lp->off_images + g_lp->images[i].off; }
+static uint64_t g_gen2; static int g_dbl_tbl;   /* 4o buffer de tela (boot3 da Private); 1 = montando as tabelas da lista dupla */
 /* texturas do jogo achadas na memoria (-20 vetores de movimento, -21 profundidade): lidas como 32_UINT */
 #define NEXT 7   /* 0 vetores, 1 profundidade, 2..5 candidatas a cena sem HUD, 6 a outra candidata a profundidade */
 static uint64_t g_ext_addr[NEXT]; static uint32_t g_ext_w[NEXT], g_ext_h[NEXT], g_ext_sw[NEXT], g_ext_desc[NEXT][8], g_ext_fmt[NEXT], g_ext_n[NEXT];
 static void lp_image_desc(uint32_t *d, int ref, int k) {
-  if (ref == -1) tdesc(d, g_game[1 - k], 3840, 2160, 1, 56, 27);       /* quadro anterior */
-  else if (ref == -2) tdesc(d, g_game[k], 3840, 2160, 1, 56, 27);      /* quadro atual */
-  else if (ref == -3) tdesc(d, g_gen, 3840, 2160, 1, 56, 27);          /* 3o buffer (quadro gerado) */
+  if (ref == -1) tdesc(d, g_game[1 - k], 3840, 2160, 1, g_disp_fmt, 27);       /* quadro anterior */
+  else if (ref == -2) tdesc(d, g_game[k], 3840, 2160, 1, g_disp_fmt, 27);      /* quadro atual */
+  else if (ref == -3) tdesc(d, g_dbl_tbl ? g_gen2 : g_gen, 3840, 2160, 1, g_disp_fmt, 27);   /* 3o buffer (quadro gerado); 4o nas tabelas da lista dupla */
   else if (ref <= -20 && ref > -20 - NEXT) {
     int e = -20 - ref;
     if (g_ext_addr[e]) { for (int j = 0; j < 8; j++) d[j] = g_ext_desc[e][j]; }   /* o descritor do proprio jogo (com a compressao) */
@@ -150,4 +151,116 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
     at[0] = 0xc0035f00u; at[1] = (uint32_t)save; at[2] = (uint32_t)(save >> 32); at[3] = (0xb860u - 0xb000u) >> 2; at[4] = 1; at += 5;
   }
   return (uint32_t)(at - w);
+}
+
+/* ---- quadro extra (Private): lista dupla do MihawkGen ----
+ * Quando o jogo atrasa, a tela precisaria repetir um quadro. A lista dupla gera DOIS: a rede roda com t = 1/3 (saida
+ * no 3o buffer) e de novo com t = 2/3 (saida no 4o). A piramide (down/pool) e feita uma vez so. O Guard final (que
+ * supoe t = 1/2) e a captura ficam de fora; o resto (HUD/menu nos quadros reais, profundidade salva) segue igual.
+ * Tabelas: as normais (h = 0) e, para os passes que escrevem no quadro gerado, copias com o 4o buffer
+ * (em va + MH_OFF_DBL_TABLES + (k * npasses + i) * table_sz). */
+static int lp_binds(const struct lp_pass *p, int ref) { for (int j = 0; j < p->nbind; j++) if (p->ref[j] == ref) return 1; return 0; }
+static int lp_t_slot(const struct lp_pass *p, uint32_t i) {    /* posicao do t no push fixo (-1: o passe nao usa t) */
+  if (p->cap != 2 || !g_lp->xpush) return -1;
+  const uint32_t *x = g_lp->xpush + 8 * i; uint32_t np = g_lp->kernels[p->k].npush;
+  if (np == 6 && x[3] == 0x3f000000u) return 3;        /* prep de cada nivel: [w, h, primeiro, t, razao, raio] */
+  if (np == 7 && x[5] == 0x3f000000u) return 5;        /* final: [W, H, WW, WH, escala, t, 0] */
+  return -1;
+}
+static uint32_t *lp_emit_t(uint32_t *at, const struct lp_pass *p, uint32_t i, uint64_t table, uint64_t mk, uint32_t val, float t) {
+  uint32_t x[8]; for (int j = 0; j < 8; j++) x[j] = g_lp->xpush[8 * i + j];
+  int ts = lp_t_slot(p, i); if (ts >= 0) memcpy(&x[ts], &t, 4);
+  return lp_emit(at, p, table, mk, val, x, (int)g_lp->kernels[p->k].npush);
+}
+static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
+  uint64_t mk = g_va + g_lp->off_mark;
+  uint32_t *at = w, v[4], val = 0x1000;
+  if (!g_lp->xpush) return 0;
+  uint32_t first_t = g_lp->npasses, last_net = 0;      /* rede: do 1o passe com t ate o ultimo com push fixo */
+  for (uint32_t i = 0; i < g_lp->npasses; i++) { const struct lp_pass *p = &g_lp->passes[i];
+    if (p->mode == 4) continue;
+    if (lp_t_slot(p, i) >= 0 && i < first_t) first_t = i;
+    if (p->cap == 2) last_net = i; }
+  if (first_t >= g_lp->npasses || last_net < first_t) return 0;
+  at = barrier(at, mk, val++);
+  at = gpu_ts(at, mk + 0x200);
+  at[0] = 0xc0065800u; at[1] = 0; at[2] = 0xffffffffu; at[3] = 0xffffffu; at[4] = 0; at[5] = 0; at[6] = 0xa; at[7] = (1u << 7) | (1u << 8) | (1u << 9); at += 8;
+  v[0] = 0; v[1] = 0; v[2] = 0;                         at = sh(at, 0xb810, 3, v);
+  v[0] = 0;                                             at = sh(at, 0xb854, 1, v);
+  v[0] = 0;                                             at = sh(at, 0xb8a0, 1, v);
+  v[0] = 0xffffffffu; v[1] = 0xffffffffu;               at = sh(at, 0xb858, 2, v);
+  v[0] = 0; v[1] = 0;                                   at = sh(at, 0xb864, 2, v);
+  v[0] = 0; v[1] = 0; v[2] = 0; v[3] = 0;               at = sh(at, 0xb890, 4, v);
+  uint64_t save = mk + 0x100;
+  if (g_lp->scr_wave) {
+    at[0] = 0xc0044000u; at[1] = 0u | (5u << 8) | (1u << 20); at[2] = 0xb860u >> 2; at[3] = 0;
+    at[4] = (uint32_t)save; at[5] = (uint32_t)(save >> 32); at += 6;
+    v[0] = g_lp->scr_waves | ((g_lp->scr_wave >> 10) << 12); at = sh(at, 0xb860, 1, v);
+  }
+  uint32_t ovn = 0;
+  for (int j = 0; j < 4; j++) ov[j] = 0;
+  #define TBL(i)  (g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR) * g_lp->npasses + (i)) * (uint64_t)g_lp->table_sz)
+  #define TBL4(i) (g_va + MH_OFF_DBL_TABLES + ((uint64_t)k * g_lp->npasses + (i)) * (uint64_t)g_lp->table_sz)
+  for (uint32_t i = 0; i < g_lp->npasses; i++) {
+    const struct lp_pass *p = &g_lp->passes[i];
+    if (p->mode == 4) continue;                          /* so contador+menu (lista "so o jogo") */
+    if (p->mode == 8 && g_vg_stage >= 2) continue;
+    if (p->mode == 9 && g_vg_stage < 2) continue;
+    if (p->mode >= 5 && p->mode <= 7 && p->mode != 5) continue;
+    if (p->cap == 1) continue;                            /* captura (diagnostico) */
+    int npush = (int)g_lp->kernels[p->k].npush;
+    if (p->push[0] == 0xEEEE0001u && lp_binds(p, -3)) continue;   /* Guard final: supoe t = 1/2 */
+    if (p->cap == 2) {                                   /* rede e piramide */
+      if (i < first_t) { at = lp_emit(at, p, TBL(i), mk, val++, g_lp->xpush + 8 * i, npush); continue; }
+      at = lp_emit_t(at, p, i, TBL(i), mk, val++, 1.0f / 3.0f);
+      if (i == last_net)                                 /* a rede inteira de novo, t = 2/3, saida no 4o buffer */
+        for (uint32_t j = first_t; j <= last_net; j++) { const struct lp_pass *q = &g_lp->passes[j];
+          if (q->mode == 4 || q->cap != 2) continue;
+          at = lp_emit_t(at, q, j, lp_binds(q, -3) ? TBL4(j) : TBL(j), mk, val++, 2.0f / 3.0f); }
+      continue;
+    }
+    uint32_t pext[6] = {2560, 1440, 0, 0, 0, 0};
+    const uint32_t *pp = p->push;
+    if (npush == 2) {
+      for (int j = 0; j < 2; j++) { uint32_t x = p->push[j]; pext[j] = x == 0xEEEE0001u ? g_ext_w[0] : x == 0xEEEE0002u ? g_ext_h[0] : x; }
+      if ((p->push[0] & 0xffff0000u) != 0xEEEE0000u) {
+        pext[0] = p->push[0] ? p->push[0] : 2560; pext[1] = p->push[1] ? p->push[1] : 1440;
+        if (p->ref[0] <= -20 && p->ref[0] >= -21 && !(p->push[0] & 0x80000000u)) { int e = -20 - p->ref[0]; if (g_ext_w[e]) { pext[0] = g_ext_w[e]; pext[1] = g_ext_h[e]; } }
+      }
+      pp = pext;
+    } else if (npush != 6) { static const uint32_t z3[3] = {0, 0, 0}; pp = z3; }
+    for (int copy = 0; copy < (lp_binds(p, -3) ? 2 : 1); copy++) {   /* HUD/menu do quadro gerado: nos dois */
+      at = lp_emit(at, p, copy ? TBL4(i) : TBL(i), mk, val++, pp, npush);
+      if (npush == 3 && ovn < 4) ov[ovn++] = (uint32_t)(g_push_at - w);
+    }
+  }
+  #undef TBL
+  #undef TBL4
+  at = gpu_ts(at, mk + 0x210);
+  if (g_lp->scr_wave) { at[0] = 0xc0035f00u; at[1] = (uint32_t)save; at[2] = (uint32_t)(save >> 32); at[3] = (0xb860u - 0xb000u) >> 2; at[4] = 1; at += 5; }
+  return (uint32_t)(at - w);
+}
+/* monta e envia as tabelas com o 4o buffer e as 2 listas duplas; publica no estado (0 se nao ha 4o buffer) */
+static int upload(pid_t pid, uint64_t va, const void *src, uint64_t len, FILE *f, const char *what);
+static int lp_dbl_setup(pid_t pid, FILE *f, struct mh_state *s) {
+  s->dbl_words[0] = s->dbl_words[1] = 0; memset(s->dbl_ov, 0, sizeof s->dbl_ov);
+  if (!g_gen2 || !g_lp->xpush) return 0;
+  uint64_t tb = 2ULL * g_lp->npasses * g_lp->table_sz;
+  if (MH_OFF_DBL_TABLES + tb > g_lp->off_images || MH_OFF_DBL < g_lp->off_ui + 4096 + FONT_LEN) { fprintf(f, "quadro extra: sem espaco na alocacao\n"); return 0; }
+  uint8_t *tables = calloc(1, tb), *streams = calloc(1, 2 * MH_DBL_SLOT);
+  if (!tables || !streams) { free(tables); free(streams); return 0; }
+  g_dbl_tbl = 1;
+  for (int k = 0; k < 2; k++) for (uint32_t p = 0; p < g_lp->npasses; p++)
+    lp_build_table((uint32_t *)(tables + ((uint64_t)k * g_lp->npasses + p) * g_lp->table_sz), &g_lp->passes[p], k);
+  g_dbl_tbl = 0;
+  uint32_t wds[2];
+  for (int k = 0; k < 2; k++) wds[k] = lp_build_dbl((uint32_t *)(streams + k * MH_DBL_SLOT), k, s->dbl_ov[k]);
+  int ok = wds[0] && wds[1] && wds[0] * 4 <= MH_DBL_SLOT && wds[1] * 4 <= MH_DBL_SLOT &&
+           upload(pid, g_va + MH_OFF_DBL_TABLES, tables, tb, f, "tabelas4") == 0 &&
+           upload(pid, g_va + MH_OFF_DBL, streams, 2 * MH_DBL_SLOT, f, "duplas") == 0;
+  free(tables); free(streams);
+  fprintf(f, "quadro extra: listas duplas %u %u palavras ok=%d\n", wds[0], wds[1], ok);
+  if (!ok) return 0;
+  s->dbl_words[0] = wds[0]; s->dbl_words[1] = wds[1]; s->off_dbl = MH_OFF_DBL;
+  return 1;
 }

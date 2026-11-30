@@ -15,7 +15,7 @@ The generated frames come from **MihawkGen**, a small neural network that runs o
 | Console | Base PS5 (Fat or Slim), jailbroken. Tested on firmware 13.60. **PS5 Pro is not supported.** |
 | Homebrew | **kstuff** (kernel patches), **elfldr** listening on port **9021**, and **PS5 Payload Manager** to load payloads automatically. |
 | Game | GTA VI **PPSA38500, version 01.002.001**. Other regions or versions are untested and will most likely not work. |
-| Display | A 60 Hz TV or monitor. |
+| Display | A 60 Hz TV or monitor, with **HDR off** (see below). |
 
 **On a PS5 Pro?** Check out [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) by Sword, with 40 → 120 frame generation for the Pro.
 
@@ -36,7 +36,7 @@ LPZ Framegen does not need any other FPS unlocker. When the game starts, it appl
 
 - **internal resolution of 60%** (2304x1296 on a 4K output), which can be changed in the menu;
 - **motion blur off**, because blur smears the generated frames;
-- **lighter shadows and volumetrics**, which leaves GPU headroom for frame generation;
+- **lighter shadows and volumetrics** (*Graphics: Performance*, the default), which leaves GPU headroom for frame generation. Choose *Native* in the menu to keep them as the game ships;
 - fixes for the **error when closing the game** (CE-108255-1) and for **weather variation**.
 
 Each change is applied only if the game code matches the expected bytes, so a different game version is left untouched. **Do not run another FPS unlocker together with LPZ Framegen**: if one is detected, a notification asks you to remove it from autoload.
@@ -65,7 +65,8 @@ Both shortcuts can be changed in **Advanced settings**.
 | Option | Notes |
 | --- | --- |
 | Mode | *MihawkGen + Guard* (recommended) or *MihawkGen (no Guard)*. A mode change applies when the menu closes. |
-| Render resolution | The game's internal resolution (50-67%). **60% is the tested value.** Applies the next time the game starts. |
+| Render resolution | The game's internal resolution (50-67%; 50% is 1080p on a 4K output). **60% is the tested value.** Applies the next time the game starts. |
+| Graphics | *Performance* (default): lighter shadows and volumetrics. *Native*: shadows and volumetrics as the game ships; in our tests the cost was small. Motion blur stays off in both. Applies the next time the game starts. |
 | Sharpness | Sharpening of the final image. |
 | Latency vs smoothness | *Smoother* (frame queue of 3), *Lower lag* (2) or *Unlimited*. |
 | Menu / On-off shortcut | Change the button combinations. |
@@ -74,11 +75,21 @@ The FPS counter is off by default; you can turn it on from the main menu.
 
 ## Good to know
 
+- **HDR is not supported yet.** With HDR on, LPZ Framegen leaves the game untouched and shows *"HDR is not supported yet - turn off HDR in PS5 settings"*. Turn HDR off (Settings > Screen and Video > Video Output > HDR) to use frame generation.
 - Frame generation **pauses while the LPZ menu is open** (the game behind it runs at 30), and comes back when you close it.
 - In the first seconds after loading a save, frame generation waits for the game to finish loading its buffers.
 - **Hair** can still look a little soft or doubled in motion, because the game gives no motion vectors for it.
 - Settings are saved in `/data/lpz/config.txt`. Diagnostic logs are written to `/data/lpz/*.txt`.
 - If something crashes while switching modes, the next start falls back to a safe mode automatically.
+
+## Changelog
+
+**v1.1**
+- New *Graphics* option in Advanced settings: *Performance* (default) or *Native* shadows and volumetrics.
+- HDR: the game is left untouched and a notification explains it, instead of frame generation silently staying off. Fixes a console freeze when closing the game with HDR on.
+
+**v1.0**
+- First release.
 
 ## Uninstall
 
