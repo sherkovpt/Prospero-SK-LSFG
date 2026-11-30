@@ -80,9 +80,12 @@ The FPS counter is off by default; you can turn it on from the main menu.
 - In the first seconds after loading a save, frame generation waits for the game to finish loading its buffers.
 - **Hair** can still look a little soft or doubled in motion, because the game gives no motion vectors for it.
 - Settings are saved in `/data/lpz/config.txt`. Diagnostic logs are written to `/data/lpz/*.txt`.
-- If something crashes while switching modes, the next start falls back to a safe mode automatically.
+- If a mode crashes the game, the next start switches back to *Balanced* automatically and tells you with a notification.
 
 ## Changelog
+
+**v1.1.1**
+- If a mode crashes the game, LPZ now switches back to *Balanced* (MihawkGen + Guard) and shows a notification, instead of silently falling back to MihawkGen without Guard.
 
 **v1.1**
 - New *Graphics* option in Advanced settings: *Performance* (default) or *Native* shadows and volumetrics.
