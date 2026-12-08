@@ -31,21 +31,37 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   uint64_t need = sizeof h + (uint64_t)h.nkernels * sizeof(struct lp_kernel)
     + (uint64_t)h.nimages * sizeof(struct lp_image) + (uint64_t)h.npasses * sizeof(struct lp_pass)
     + AL4((uint64_t)h.nhipatch * 4) + AL4((uint64_t)h.consts_len) + AL4((uint64_t)h.code_len);
-  if (memcmp(h.magic, LPZ_PACK_MAGIC, 8) || h.abi != LPZ_PACK_ABI || h.reserved ||
-      !h.nkernels || h.nkernels > 256 || !h.nimages || h.nimages > 4096 ||
-      !h.npasses || h.npasses > 4096 || h.nhipatch > 4096 ||
-      h.flow_pct != 50 || h.flow_w != 1920 || h.flow_h != 1080 ||
-      h.nvar != 3 || h.table_sz < 32 || h.table_sz > 4096 ||
-      h.quality || h.need_ext || h.consts_len % 48 ||
-      h.null_img < 0 || (uint32_t)h.null_img >= h.nimages ||
-      h.total > (160ULL << 20) || h.total < h.off_images || need != (uint64_t)sz ||
-      h.code_len > h.off_tables ||
-      h.off_tables + 6ULL * h.npasses * h.table_sz > h.off_mark ||
-      h.off_mark + 0x1000 > h.off_const ||
-      h.off_const + h.consts_len > h.off_stream ||
-      h.off_stream + 8 * MH_STREAM_SLOT > h.off_ui ||
-      h.off_ui + 4096 + FONT_LEN > h.off_images) {
-    free(b); snprintf(why, whysz, "unsupported or corrupt LSFG pack"); return 0;
+  /* the same checks as before, one at a time, so the log names the one that failed */
+  const char *bad = NULL;
+  #define PACK_CHECK(cond, what) do { if (!bad && (cond)) bad = what; } while (0)
+  PACK_CHECK(memcmp(h.magic, LPZ_PACK_MAGIC, 8), "magic");
+  PACK_CHECK(h.abi != LPZ_PACK_ABI, "ABI");
+  PACK_CHECK(h.reserved, "reserved field");
+  PACK_CHECK(!h.nkernels || h.nkernels > 256, "kernel count");
+  PACK_CHECK(!h.nimages || h.nimages > 4096, "image count");
+  PACK_CHECK(!h.npasses || h.npasses > 4096, "pass count");
+  PACK_CHECK(h.nhipatch > 4096, "code patch count");
+  PACK_CHECK(h.flow_pct != 50 || h.flow_w != 1920 || h.flow_h != 1080, "flow scale (needs 50% / 1920x1080)");
+  PACK_CHECK(h.nvar != 3, "history variants");
+  PACK_CHECK(h.table_sz < 32 || h.table_sz > 4096, "table size");
+  PACK_CHECK(h.quality, "quality mode (needs a performance pack)");
+  PACK_CHECK(h.need_ext, "needs game vectors (Guard pack; build it without Guard)");
+  PACK_CHECK(h.consts_len % 48, "constants length");
+  PACK_CHECK(h.null_img < 0 || (uint32_t)h.null_img >= h.nimages, "null image");
+  PACK_CHECK(h.total > (160ULL << 20) || h.total < h.off_images, "GPU allocation size");
+  PACK_CHECK(need != (uint64_t)sz, "file size (truncated or extra bytes)");
+  PACK_CHECK(h.code_len > h.off_tables, "code layout");
+  PACK_CHECK(h.off_tables + 6ULL * h.npasses * h.table_sz > h.off_mark, "table layout");
+  PACK_CHECK(h.off_mark + 0x1000 > h.off_const, "marker layout");
+  PACK_CHECK(h.off_const + h.consts_len > h.off_stream, "constants layout");
+  PACK_CHECK(h.off_stream + 8 * MH_STREAM_SLOT > h.off_ui, "command list layout");
+  PACK_CHECK(h.off_ui + 4096 + FONT_LEN > h.off_images, "menu/font layout");
+  #undef PACK_CHECK
+  if (bad) {
+    snprintf(why, whysz, "unsupported or corrupt LSFG pack: %s (abi=%u size=%ld need=%llu flow=%d%% %dx%d nvar=%d quality=%u need_ext=%u off_ui=%#llx off_images=%#llx font=%u)",
+             bad, h.abi, sz, (unsigned long long)need, h.flow_pct, h.flow_w, h.flow_h, h.nvar, (unsigned)h.quality,
+             (unsigned)h.need_ext, (unsigned long long)h.off_ui, (unsigned long long)h.off_images, (unsigned)FONT_LEN);
+    free(b); return 0;
   }
   unsigned char *q = b + sizeof h;
   const struct lp_kernel *kernels = (const struct lp_kernel *)q; q += h.nkernels * sizeof(struct lp_kernel);

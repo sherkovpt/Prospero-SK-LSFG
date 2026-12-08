@@ -925,7 +925,7 @@ int main(void) {
   FILE *f = fopen("/data/lpz/mihawk.txt", "w"); if (!f) return 1;
   setvbuf(f, NULL, _IONBF, 0);
 #ifdef GK_LSFG_ONLY
-  char pack_status[160];
+  char pack_status[384];
   if (!lp_pack_load("/data/lpz/lossless.pack", pack_status, sizeof pack_status)) {
     fprintf(f, "LSFG private pack rejected: %s\n", pack_status);
     fclose(f); notify("gk-lzp-lsfg: missing or invalid lossless.pack"); return 1;
