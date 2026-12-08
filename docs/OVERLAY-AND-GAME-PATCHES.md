@@ -2,8 +2,9 @@
 
 v0.10 is the tested v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
-- an **in-game overlay menu**, drawn into the game's frame by the `menu` kernel that the private
-  `lossless.pack` already contains, plus the **FPS counter** (`overlay` kernel, top left);
+- an **in-game overlay menu** and **FPS counter** in a sunset-neon theme, drawn into the game's frame
+  (see [Theme](#theme));
+- a **frame-rate target** (30, 40 or 50 real FPS) and an **FPS lock** that holds the game at it;
 - **switchable built-in game patches**;
 - the player's own **game patches in the PS Patch System's XML format**, applied by this payload
   at launch. The PS Patch System is not needed for them.
@@ -30,19 +31,57 @@ panel never flickers between real and generated frames. It starts again when the
 
 | Page | Rows |
 | --- | --- |
-| **Main** | Frame generation (On/Off), FPS counter (On/Off), Game patches >, Save and close |
+| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), FPS counter (On/Off), Game patches >, Save and close |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
 | **XML patches** | One row per entry found at this launch, with On / Off / N/A. The bottom line shows the entry's note or why it was skipped |
 
 Files written by the menu:
 
-- `/data/lpz/gk-menu.txt`: `frame_gen=`, `fps_counter=`. These apply immediately.
-- `/data/lpz/gk-patches.txt`: `motion_blur_off=`, `weather_fix=`, `perf_graphics=`, `xml_patches=`.
+- `/data/lpz/gk-menu.txt`: `frame_gen=`, `fps_counter=`, `fps_lock=`. These apply immediately.
+- `/data/lpz/gk-patches.txt`: `motion_blur_off=`, `weather_fix=`, `perf_graphics=`, `xml_patches=`,
+  `target_fps=` (30, 40 or 50).
 - `/data/lpz/switches/xml-<id>`: an empty file means that XML entry is switched on.
 
-**Game patches apply at the next game launch.** boot3 writes code only while the game is stopped
-at startup. This build allows one game session per boot, so the next launch comes after a cold
-reboot.
+**Game patches and the frame-rate target apply at the next game launch.** boot3 writes code only
+while the game is stopped at startup. This build allows one game session per boot, so the next
+launch comes after a cold reboot.
+
+## Frame rate and FPS lock
+
+| Setting | Real FPS | On screen (2× LSFG) |
+| --- | --- | --- |
+| Frame rate 40 / 80, lock off (v0.9 default) | 40 or more: the game may run past its target | 80 to 120 |
+| Frame rate 30 / 60, lock on | 30 | 60 |
+| Frame rate 40 / 80, lock on | 40 | 80 |
+| Frame rate 50 / 100, lock on | 50 when the GPU keeps up | 100 |
+
+- **Frame rate** is the game's own frame-time target. boot3 writes it into the same two timing
+  instructions as v0.9 (30 is the FPS Unlocker's value, 40 the tested v0.9 value, 50 is untested), and
+  mihawk sets the matching live frame time. The dynamic render scale aims at the same target
+  (it lowers the scale below 96.25 % of it).
+- **FPS lock** applies at once. While it is on, the flip hook holds each real frame until a full
+  frame time has passed since the previous one (it sleeps, then spins on the CPU clock for the last
+  1/16 of the slot). Without it the game's timer floor alone lets real frames run past the target
+  while LSFG is on. `mihawk.txt` logs `fps lock: ... waits=... avg_wait=...` every 30 s.
+- 30 and 40 divide 120 Hz evenly. 50 / 100 does not, so without VRR it shows uneven frame pacing.
+  On a base PS5 the GPU usually cannot hold 50 FPS, and the render scale drops to 40 %.
+- Fewer real FPS (30 / 60) means larger jumps between real frames, so LSFG shows more artefacts
+  around moving edges, such as the character's outline when the camera turns quickly.
+
+## Theme
+
+The panel and the counter are drawn by `source/mihawk/gk/menu_gk.comp` and `overlay_gk.comp`.
+They keep the bindings, push constants, group size and screen boxes of the pack's own `menu` and
+`overlay` kernels. At load, mihawk appends their code after the pack's code and points those two
+kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
+
+- The pack's own look stays when `/data/lpz/switches/classic-menu` exists, when its passes do not
+  match the layout of the v0.9 converter, or when the code does not fit. The `LSFG pack:` line in
+  `mihawk.txt` says which look is used.
+- The counter's GAME value is mint at the target, amber a little below it and rose well below it.
+  A short line under GAME means the FPS lock is on.
+- To rebuild the shaders: `bash source/mihawk/gk/compile.sh` in WSL or Linux, then
+  `python tools/mk_gk_kernels.py`. The script lists the packages it needs.
 
 ## Built-in patches
 
@@ -114,8 +153,9 @@ payload has placed its code.
 
 ## Known limitations
 
-- Not built or tested on a console yet. Treat v0.10 as a trial build.
+- Tested on one base PS5 only (menu, XML patches and frame generation). Treat v0.10 as a trial build.
 - In HDR the panel and counter colours are written into the PQ-encoded frame unchanged, so they look
   brighter than in SDR. Text stays readable.
-- The menu is drawn by the private pack's `menu` kernel. A pack from a converter that left those
-  passes out would show no panel; the v0.9 converter keeps them.
+- The menu is drawn by passes that the private pack contains. A pack from a converter that left
+  those passes out would show no panel; the v0.9 converter keeps them.
+- The frame-rate target 50 and the FPS lock have not yet been tested on a console.

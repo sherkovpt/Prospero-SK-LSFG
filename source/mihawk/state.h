@@ -15,7 +15,12 @@
 #define MH_OFF_UI     0xC0000ULL            /* igual a MP_OFF_UI */
 #define MH_UI_ROWS 16
 #define MH_UI_COLS 44
+#ifdef GK_MENU
+/* + per row: the column where its value starts and the value's colour (gk/menu_gk.comp) */
+#define MH_UI_BYTES (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS + 2 * MH_UI_ROWS)
+#else
 #define MH_UI_BYTES (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS)
+#endif
 #define MH_DONE_VALUE 0x600DF00Du
 struct mh_state {
   uint64_t magic;
@@ -94,6 +99,10 @@ struct mh_state {
   uint32_t gk_pad_b[4];
   uint64_t gk_pad_t[4];                  /* s->calls at its last read */
   uint32_t gk_pad_handles, gk_pad_pad;   /* distinct handles seen (diagnostic) */
+  /* FPS lock: mh_flip holds each real game frame until pace_ticks (rdtsc) after the last one. 0 = off. The game's own
+   * timer floor alone lets it run past its target while LSFG is on. */
+  uint64_t pace_ticks, pace_next, pace_wait_ticks;
+  uint32_t pace_waits, pace_resync;
 #endif
 };
 #define GK_PAD_STALE 8u

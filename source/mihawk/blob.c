@@ -109,6 +109,31 @@ static __attribute__((noinline)) int mh_live(struct mh_state *s, struct agc_cb *
   s->last_words = (uint32_t)(cb->up - up);
   return 1;
 }
+#ifdef GK_MENU
+/* FPS lock: hold the game's render thread so real frames start pace_ticks apart. Sleep while more than 1/16 of a slot
+ * remains, then spin on rdtsc for the rest. On time: the next slot follows this one (steady cadence). More than half
+ * a slot late, or an implausible slot: start counting from now. */
+static __attribute__((noinline)) void mh_pace(struct mh_state *s) {
+  uint32_t lo, hi;
+  __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+  uint64_t t = ((uint64_t)hi << 32) | lo, p = s->pace_ticks, next = s->pace_next;
+  if (next > t && next - t <= 2 * p) {
+    uint64_t t0 = t;
+    while (next - t > p / 16) {
+      ((fn_usleep_t)s->fn_usleep)(500);
+      __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); t = ((uint64_t)hi << 32) | lo;
+      if (t >= next) break;
+    }
+    while (t < next) {
+      __asm__ volatile("pause");
+      __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); t = ((uint64_t)hi << 32) | lo;
+    }
+    s->pace_waits++; s->pace_wait_ticks += t - t0;
+  }
+  if (next && t >= next && t - next < p / 2) s->pace_next = next + p;
+  else { if (next) s->pace_resync++; s->pace_next = t + p; }
+}
+#endif
 static __attribute__((noinline)) void mh_copy(struct mh_state *s) {
   if (s->stg && s->copy_len <= MH_STG_SIZE && s->copy_off + s->copy_len <= s->size) {
     const uint64_t *src = (const uint64_t *)s->stg; uint64_t *dst = (uint64_t *)(s->va + s->copy_off);
@@ -229,6 +254,9 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
       if (s->copy_seq != s->copy_done) mh_copy(s);   /* envio com a frame gen ligada (tabelas refeitas) */
       if (s->mode == 1) mh_snapshot(s, idx);
       else {
+#ifdef GK_MENU
+        if (s->pace_ticks && s->fn_usleep) mh_pace(s);
+#endif
         int late = 0;                               /* o jogo atrasou: dois quadros gerados em vez de um */
         if (s->fn_flipstatus) {                     /* diagnostico de ritmo + limitador de fila */
           uint64_t st[16]; for (int q = 0; q < 16; q++) st[q] = 0;

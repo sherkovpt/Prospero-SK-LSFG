@@ -7,9 +7,11 @@
  *   L1 + R1 + Options  (hold 0.4 s)  frame generation on / off
  *   Up / Down select, Left / Right / Cross change, Circle back / close.
  *
- * Pages: Main (frame generation, FPS counter, game patches), Game patches (built-in switches), XML patches (every
- * entry boot3 found, switched with /data/lpz/switches/xml-<id>). Game patches apply at the next game launch, after a
- * cold reboot in this one-session build. Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
+ * Pages: Main (frame generation, frame-rate target, FPS lock, FPS counter, game patches), Game patches (built-in
+ * switches), XML patches (every entry boot3 found, switched with /data/lpz/switches/xml-<id>). The frame-rate target
+ * and the game patches apply at the next game launch, after a cold reboot in this one-session build; the FPS lock
+ * applies at once (it holds the game at this session's target, see mh_pace in blob.c).
+ * The panel and the counter are drawn by gk/menu_gk.comp and gk/overlay_gk.comp (gk/gk_theme.h). Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
  * ui_item, ui_action, apply_live, ui_push and g_menu_open). */
 #pragma once
 #include <sys/stat.h>
@@ -24,23 +26,26 @@
 #define GK_C_FG   6   /* COMBOS[]: L1+R1+Options */
 
 /* ---- persistent menu settings ---- */
+static int g_gk_lock;                       /* FPS lock (gk-menu.txt fps_lock) */
 static void gk_settings_load(FILE *log) {
-  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG;
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0;
   FILE *c = fopen(GK_MENU_CFG, "r");
   if (c) {
     char l[64]; int v;
     while (fgets(l, sizeof l, c)) {
       if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
       if (cfg_int(l, "fps_counter", &v)) g_set.fps = v != 0;
+      if (cfg_int(l, "fps_lock", &v)) g_gk_lock = v != 0;
     }
     fclose(c);
   }
-  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d (L1+R1+Touchpad opens the menu)\n", g_set.fg, g_set.fps);
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d (L1+R1+Touchpad opens the menu)\n",
+                   g_set.fg, g_set.fps, g_gk_lock);
 }
 static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
-  fprintf(c, "frame_gen=%d\nfps_counter=%d\n", g_set.fg, g_set.fps);
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\n", g_set.fg, g_set.fps, g_gk_lock);
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
 }
@@ -94,18 +99,43 @@ static void gk_xml_load(FILE *log) {
 
 /* ---- pages ---- */
 enum { GP_MAIN, GP_PATCHES, GP_XML };
-enum { GM_FG, GM_FPS, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_PATCHES, GM_CLOSE, GM_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
 #define GK_XML_ROWS 8                       /* rows 3..10 */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
 static int g_xml_top;                       /* first entry shown */
+
+/* ---- FPS lock: this session's target (what boot3 applied at launch) in rdtsc ticks per real frame ---- */
+static double g_gk_tsc_mhz;
+static uint64_t gk_rdtsc(void) { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
+static int gk_session_fps(void) { return gk_target_ok(g_pcfg_boot.target_fps) ? g_pcfg_boot.target_fps : 40; }
+static uint64_t gk_pace_ticks(void) {
+  if (!g_gk_lock || g_gk_tsc_mhz < 1.0) return 0;
+  return (uint64_t)(g_gk_tsc_mhz * 1e6 / gk_session_fps());
+}
+static void gk_pace_push(pid_t pid) {
+  uint64_t t = gk_pace_ticks();
+  kernel_proc_copyin(pid, &t, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, pace_ticks), sizeof t);
+}
+
+/* ---- value colours (gk/menu_gk.comp): per row, the column where the value starts and its colour ---- */
+enum { GV_NONE, GV_ON, GV_OFF, GV_NUM, GV_INFO };
+#define GK_UI_VCOL (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS)
+#define GK_UI_VCLR (GK_UI_VCOL + MH_UI_ROWS)
+static void gk_item(int row, int sel, const char *label, const char *value, int colour) {
+  ui_item(row, sel, label, value);
+  int vv = (int)strlen(value), lab = 3 + (int)strlen(label), col = MH_UI_COLS - 3 - vv - (sel ? 4 : 2);
+  if (lab > col) col = lab;                 /* ui_item puts a long label first */
+  g_ui[GK_UI_VCOL + row] = (uint8_t)col; g_ui[GK_UI_VCLR + row] = (uint8_t)colour;
+}
+static void gk_onoff_item(int row, int sel, const char *label, int v) { gk_item(row, sel, label, v ? "On" : "Off", v ? GV_ON : GV_OFF); }
+static const char *gk_rate_name(int fps) { return fps == 30 ? "30 / 60" : fps == 50 ? "50 / 100" : "40 / 80"; }
 
 static void gk_trunc(char *d, size_t cap, const char *s, int maxc) {
   int n = (int)strlen(s);
   if (n <= maxc) { snprintf(d, cap, "%s", s); return; }
   snprintf(d, cap, "%.*s..", maxc - 2, s);
 }
-static const char *gk_onoff(int v) { return v ? "On" : "Off"; }
 static void gk_ui_build(void) {
   memset(g_ui, 0, sizeof g_ui);
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
@@ -113,21 +143,37 @@ static void gk_ui_build(void) {
   if (g_page == GP_MAIN) {
     ui_line(0, 5, "  GK LSFG  ·  GTA VI");
     ui_line(1, 3, "  2x LSFG  ·  " LPZ_VERSION);
-    ui_item(3, g_sel == GM_FG, "Frame generation", gk_onoff(g_set.fg));
-    ui_item(4, g_sel == GM_FPS, "FPS counter", gk_onoff(g_set.fps));
-    snprintf(v, sizeof v, "Game patches  >");
-    ui_action(6, g_sel == GM_PATCHES, v);
-    ui_action(8, g_sel == GM_CLOSE, "Save and close");
+    const int sfps = gk_session_fps();
+    gk_onoff_item(3, g_sel == GM_FG, "Frame generation", g_set.fg);
+    gk_item(4, g_sel == GM_RATE, "Frame rate (real / shown)", gk_rate_name(g_pcfg.target_fps), GV_NUM);
+    gk_onoff_item(5, g_sel == GM_LOCK, "FPS lock", g_gk_lock);
+    gk_onoff_item(6, g_sel == GM_FPS, "FPS counter", g_set.fps);
+    ui_action(8, g_sel == GM_PATCHES, "Game patches  >");
+    ui_action(9, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
-    snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non);
-    ui_line(10, 6, d);
+    switch (g_sel) {
+      case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
+      case GM_RATE: snprintf(d, sizeof d, "     Game target. Applies at the next launch."); break;
+      case GM_LOCK:
+        if (g_gk_lock) snprintf(d, sizeof d, "     Holds the game at %d FPS (%d shown).", sfps, 2 * sfps);
+        else snprintf(d, sizeof d, "     Off: the game may run past %d FPS.", sfps);
+        break;
+      case GM_FPS: snprintf(d, sizeof d, "     GAME: real FPS.  OUT: frames shown."); break;
+      case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
+      default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
+    }
+    ui_line(11, 6, d);
+    if (g_pcfg.target_fps != g_pcfg_boot.target_fps) {
+      snprintf(d, sizeof d, "  This session: %s FPS", gk_rate_name(sfps));
+      ui_line(12, 3, d);
+    }
   } else if (g_page == GP_PATCHES) {
-    ui_line(0, 5, "  GK LSFG  >  Game patches");
+    ui_line(0, 5, "  GK LSFG  >  GAME PATCHES");
     ui_line(1, 3, "  Applied at the next game launch");
-    ui_item(3, g_sel == GQ_MB, "Motion blur off", gk_onoff(g_pcfg.motion_blur_off));
-    ui_item(4, g_sel == GQ_WEATHER, "Weather variation fix", gk_onoff(g_pcfg.weather_fix));
-    ui_item(5, g_sel == GQ_PERF, "Performance graphics", gk_onoff(g_pcfg.perf_graphics));
-    ui_item(6, g_sel == GQ_XMLON, "XML patches", g_pcfg.xml ? "Apply" : "Ignore");
+    gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
+    gk_onoff_item(4, g_sel == GQ_WEATHER, "Weather variation fix", g_pcfg.weather_fix);
+    gk_onoff_item(5, g_sel == GQ_PERF, "Performance graphics", g_pcfg.perf_graphics);
+    gk_item(6, g_sel == GQ_XMLON, "XML patches", g_pcfg.xml ? "Apply" : "Ignore", g_pcfg.xml ? GV_ON : GV_OFF);
     snprintf(v, sizeof v, "Your XML patches (%d)  >", g_nxml);
     ui_action(8, g_sel == GQ_XML, v);
     ui_action(10, g_sel == GQ_BACK, "<  Back");
@@ -141,7 +187,7 @@ static void gk_ui_build(void) {
     };
     ui_line(11, 6, HELP[g_sel]);
   } else {
-    snprintf(v, sizeof v, "  GK LSFG  >  XML patches  (%d)", g_nxml);
+    snprintf(v, sizeof v, "  GK LSFG  >  XML PATCHES  (%d)", g_nxml);
     ui_line(0, 5, v);
     ui_line(1, 3, g_pcfg.xml ? "  Cross: switch  ·  next launch" : "  XML patches are set to Ignore");
     if (!g_nxml) {
@@ -153,7 +199,7 @@ static void gk_ui_build(void) {
       const struct gk_xml *x = &g_xml[g_xml_top + r];
       const char *val = !strcmp(x->state, "na") ? "N/A" : x->on ? "On" : "Off";
       gk_trunc(d, sizeof d, x->name, MH_UI_COLS - 3 - 11);
-      ui_item(3 + r, g_sel == g_xml_top + r, d, val);
+      gk_item(3 + r, g_sel == g_xml_top + r, d, val, val[0] == 'O' && val[1] == 'n' ? GV_ON : GV_OFF);
     }
     if (g_nxml && g_sel < g_nxml) {
       const struct gk_xml *x = &g_xml[g_sel];
@@ -179,15 +225,19 @@ static int gk_pcfg_changed(void) { return memcmp(&g_pcfg, &g_pcfg_boot, sizeof g
 static void gk_menu_init(FILE *log) {
   gk_patch_cfg_load(&g_pcfg); g_pcfg_boot = g_pcfg;
   gk_xml_load(log);
+  uint64_t a = gk_rdtsc(); usleep(200000); g_gk_tsc_mhz = (gk_rdtsc() - a) / 200000.0;
+  if (log) fprintf(log, "gk menu: frame-rate target %d real FPS this session, FPS lock %s (clock %.1f MHz)\n",
+                   gk_session_fps(), g_gk_lock ? "on" : "off", g_gk_tsc_mhz);
 }
 
 static void gk_menu_close(FILE *log) {
   g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
   gk_settings_save();
   if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
-  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
-                   g_set.fg, g_set.fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix, g_pcfg.perf_graphics, g_pcfg.xml);
-  if (gk_pcfg_changed()) notify("gk-lzp-lsfg: game patch changes apply after a cold reboot");
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
+                   g_pcfg.perf_graphics, g_pcfg.xml);
+  if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
 
 /* called every ~10 ms with the raw buttons (before mh_pad's mask) */
@@ -225,6 +275,17 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
       changed = 1; g_msg[0] = 0;
       if (g_page == GP_MAIN) switch (g_sel) {
         case GM_FG: g_set.fg = !g_set.fg; live = 1; break;
+        case GM_RATE: {
+          static const int R[3] = {30, 40, 50};
+          int i = g_pcfg.target_fps == 30 ? 0 : g_pcfg.target_fps == 50 ? 2 : 1;
+          g_pcfg.target_fps = R[(i + (d > 0 ? 1 : 2)) % 3];
+          snprintf(g_msg, sizeof g_msg, "  Applies at the next launch (cold reboot)");
+          break;
+        }
+        case GM_LOCK:
+          g_gk_lock = !g_gk_lock; gk_pace_push(pid);
+          if (log) fprintf(log, "gk menu: FPS lock %s at %d FPS\n", g_gk_lock ? "on" : "off", gk_session_fps());
+          break;
         case GM_FPS: g_set.fps = !g_set.fps; break;
         case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
         case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;

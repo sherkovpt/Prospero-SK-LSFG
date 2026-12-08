@@ -1,0 +1,127 @@
+#version 450
+// gk-lzp-lsfg in-game menu, sunset-neon theme: a dark violet-to-teal glass panel with a sunset title bar, a striped
+// retro sun, a neon pink-violet-cyan rim and a pink highlight pill. Drop-in for the pack's 'menu' kernel (mihawk
+// replaces it at load): the same bindings (0 = 4K display image, 1 = UI buffer), no push constants, 8x8 groups,
+// and it draws only inside the 1472x1088 box in the middle of the frame that the pack saves and restores.
+// UI buffer: word 0 visible, bytes 64.. text (16 rows x 44 Latin-1), then a style byte per row, then per row the column
+// where its value starts (0 = none) and the value's colour; bytes 4096.. the 16x32 font (8-bit coverage).
+// Row styles: 0 normal, 1 heading, 2 selected, 3 dim, 4 message, 5 title bar, 6 description.
+// Value colours: 1 on (mint), 2 off (rose), 3 number (amber), 4 info (cyan).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform image2D target;
+layout(std430, binding = 1) readonly buffer UI { uint w[]; } ui;
+
+const int COLS = 44, ROWS = 16;
+const int GW = 16, GH = 32, SC = 2, CW = 28, LH = GH * SC;
+const int BOXW = 1472, BOXH = 1088;                      // the pack's saved box (mklsfg.py MNW_/MNH_)
+const int BX = (3840 - BOXW) / 2, BY = (2160 - BOXH) / 2;
+const int PADX = 56, PADY = 16;
+const int PW = COLS * CW + 2 * PADX, PH = ROWS * LH + 2 * PADY;   // 1344 x 1056
+const int OX = (BOXW - PW) / 2, OY = (BOXH - PH) / 2;            // panel inside the box: 64, 16
+const int TEXT = 64, STYLE = 64 + ROWS * COLS, VCOL = STYLE + ROWS, VCLR = VCOL + ROWS, FONT = 4096;
+const float R = 30.0, GLOW = 14.0;
+const int BAND = PADY + LH + 6;                           // title bar height (row 0 and its top padding)
+const int FOOT = PADY + 13 * LH;                          // the divider above the footer rows (13..15)
+
+const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.62, 0.30, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
+const vec3 ORANGE = vec3(1.00, 0.50, 0.26), AMBER = vec3(1.00, 0.78, 0.36), INK = vec3(0.95, 0.93, 0.98);
+
+uint byteAt(int off) { return (ui.w[off >> 2] >> ((off & 3) * 8)) & 0xffu; }
+vec3 neon(float x) { return x < 0.5 ? mix(PINK, VIOLET, x * 2.0) : mix(VIOLET, CYAN, x * 2.0 - 1.0); }
+vec3 sunset(float x) { return x < 0.55 ? mix(PINK, ORANGE, x / 0.55) : mix(ORANGE, AMBER, (x - 0.55) / 0.45); }
+float glyph(uint ch, int gx, int gy) {                    // font coverage, 0..1
+	int gi = -1;
+	if (ch >= 32u && ch < 128u) gi = int(ch) - 32;
+	else if (ch >= 160u) gi = int(ch) - 160 + 96;
+	if (gi < 0 || gx < 0 || gy < 0 || gx >= GW || gy >= GH) return 0.0;
+	return float(byteAt(FONT + gi * GW * GH + gy * GW + gx)) / 255.0;
+}
+
+void main() {
+	if (ui.w[0] == 0u) return;
+	ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+	if (q.x >= BOXW || q.y >= BOXH) return;
+	ivec2 p = ivec2(BX, BY) + q;
+	vec2 u = vec2(q - ivec2(OX, OY)) + 0.5;               // panel coordinates, pixel centre
+	vec2 hs = vec2(PW, PH) * 0.5;
+	vec2 k = abs(u - hs) - (hs - R);
+	float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - R;   // < 0 inside the rounded panel
+	if (sd > GLOW) return;                                // the game stays untouched
+	vec3 bg = imageLoad(target, p).rgb;
+	float xn = clamp(u.x / float(PW), 0.0, 1.0);
+	if (sd > 0.0) {                                       // soft neon glow around the rim
+		float g = exp(-sd / 4.5) * 0.55;
+		imageStore(target, p, vec4(mix(bg, neon(xn), g), 1.0));
+		return;
+	}
+	// glass: deep violet at the top to night teal at the bottom, faint scanlines, a pink haze low on the right
+	float yn = u.y / float(PH);
+	vec3 c = mix(vec3(0.085, 0.040, 0.155), vec3(0.020, 0.075, 0.115), yn);
+	c += PINK * 0.10 * exp(-length((u - vec2(PW * 0.92, PH * 1.05)) / vec2(PW * 0.45, PH * 0.42)) * 2.2);
+	if ((q.y & 3) == 0) c *= 0.93;
+	c = mix(bg, c, 0.90);
+	int iy = int(u.y), ix = int(u.x);
+	// title bar: a sunset from pink to amber, darker towards its lower edge, with a striped half sun on the right
+	if (iy < BAND && byteAt(STYLE) == 5u) {
+		vec3 b = sunset(xn) * mix(1.0, 0.80, float(iy) / float(BAND));
+		vec2 sc = vec2(float(PW) - 160.0, float(BAND));
+		float sr = 58.0, dsun = length(u - sc);
+		if (dsun < sr && u.y < sc.y) {
+			float h = (sc.y - u.y) / sr;                  // 1 at the top of the sun, 0 at the horizon
+			vec3 sunc = mix(vec3(1.00, 0.30, 0.55), vec3(1.00, 0.92, 0.45), h);
+			float band = fract(u.y / 9.0), cut = clamp((0.42 - h) * 1.6, 0.0, 0.62);   // stripes widen downwards
+			if (band >= cut) b = mix(b, sunc, clamp(sr - dsun, 0.0, 1.0));
+		}
+		c = mix(c, b, 0.94);
+	}
+	// horizon line under the title bar, and a fading divider above the footer
+	if (byteAt(STYLE) == 5u && iy >= BAND && iy < BAND + 3) c = mix(c, CYAN, 0.85);
+	if (iy >= FOOT + 2 && iy < FOOT + 4) {
+		float e = sin(3.14159 * clamp((u.x - 30.0) / float(PW - 60), 0.0, 1.0));
+		c = mix(c, neon(xn), 0.55 * e);
+	}
+	// rim: neon gradient, with a faint inner line
+	if (sd > -3.0) c = mix(c, neon(xn), 0.95);
+	else if (sd > -6.5 && sd <= -5.0) c = mix(c, neon(xn), 0.22);
+
+	ivec2 t = ivec2(ix - PADX, iy - PADY);
+	if (t.y >= 0 && t.y < ROWS * LH && ix >= 6 && ix < PW - 6) {
+		int row = t.y / LH, ry = t.y % LH;
+		uint st = byteAt(STYLE + row);
+		vec3 fg = INK;
+		if (st == 1u) fg = AMBER;
+		else if (st == 3u) fg = vec3(0.60, 0.56, 0.72);
+		else if (st == 4u) fg = AMBER;
+		else if (st == 5u) fg = vec3(1.0);
+		else if (st == 6u) fg = vec3(0.55, 0.85, 1.00);
+		if (st == 2u) {                                   // selected: a pink pill fading to violet, with a bright left bar
+			fg = vec3(1.0);
+			vec2 pc = vec2(float(t.x), float(ry) + 0.5);
+			vec2 ph = vec2(float(COLS * CW) * 0.5 + 18.0, float(LH) * 0.5 - 7.0);
+			vec2 pk = abs(pc - vec2(float(COLS * CW) * 0.5, float(LH) * 0.5)) - (ph - 18.0);
+			float pd = length(max(pk, 0.0)) + min(max(pk.x, pk.y), 0.0) - 18.0;
+			if (pd < 0.0) {
+				float f = clamp(float(t.x + 18) / float(COLS * CW + 36), 0.0, 1.0);
+				c = mix(c, mix(vec3(0.85, 0.16, 0.52), vec3(0.36, 0.16, 0.70), f), mix(0.80, 0.45, f));
+				if (t.x < -8) c = mix(c, PINK * 1.15, 0.95);
+				if (pd > -2.0) c = mix(c, PINK, 0.6);
+			} else if (pd < 6.0) c = mix(c, PINK, 0.18 * (1.0 - pd / 6.0));
+		}
+		if (t.x >= 0 && t.x < COLS * CW) {
+			int col = t.x / CW;
+			uint ch = byteAt(TEXT + row * COLS + col);
+			int gx = (t.x % CW) / SC + 1, gy = ry / SC;
+			// value colours: the value's characters, and on the selected row its "<" and ">"
+			uint vc = byteAt(VCOL + row), vk = byteAt(VCLR + row);
+			if (vc > 0u && vk > 0u && col >= int(vc)) {
+				vec3 vcol = vk == 1u ? vec3(0.24, 0.95, 0.72) : vk == 2u ? vec3(0.86, 0.50, 0.66) : vk == 3u ? AMBER : CYAN;
+				if (st == 2u && (ch == 60u || ch == 62u)) fg = AMBER;
+				else if (ch != 32u && !(st == 2u && (ch == 60u || ch == 62u))) fg = mix(vcol, vec3(1.0), st == 2u ? 0.25 : 0.0);
+			}
+			float sh = glyph(ch, gx - 1, gy - 1);          // drop shadow, one font texel down-right
+			c = mix(c, vec3(0.03, 0.0, 0.06), sh * (st == 5u ? 0.70 : 0.55));
+			c = mix(c, fg, glyph(ch, gx, gy));
+		}
+	}
+	imageStore(target, p, vec4(c, 1.0));
+}

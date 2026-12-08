@@ -520,8 +520,16 @@ int main(void) {
 #ifdef GK_GAME_PATCHES
   /* read switches and XML files now: the game is not stopped yet, so the file system cannot delay it */
   gk_patch_cfg_load(&g_pcfg);
-  fprintf(g_log, "game patches: motion_blur_off=%d weather_fix=%d perf_graphics=%d xml_patches=%d\n",
-          g_pcfg.motion_blur_off, g_pcfg.weather_fix, g_pcfg.perf_graphics, g_pcfg.xml);
+  fprintf(g_log, "game patches: motion_blur_off=%d weather_fix=%d perf_graphics=%d xml_patches=%d target_fps=%d\n",
+          g_pcfg.motion_blur_off, g_pcfg.weather_fix, g_pcfg.perf_graphics, g_pcfg.xml, g_pcfg.target_fps);
+#ifdef GK_DRS40
+  /* The menu's frame-rate target. The same two instructions take 30 (FPS Unlocker), 40 (v0.9) or 50 (untested);
+   * a 60 Hz fallback restores them to stock as before. Mihawk sets the matching live frame time and FPS lock. */
+  if (gk_target_ok(g_pcfg.target_fps) && g_pcfg.target_fps != (int)g_fps.fps) {
+    g_fps.fps = (unsigned)g_pcfg.target_fps;
+    fprintf(g_log, "frame-rate target from the menu: %u real FPS (%u on screen with 2x LSFG)\n", g_fps.fps, g_fps.fps * 2);
+  }
+#endif
   up_load();
 #endif
   if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }

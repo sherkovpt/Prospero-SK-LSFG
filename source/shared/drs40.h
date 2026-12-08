@@ -18,6 +18,7 @@ static inline uint32_t drs40_scale_bits(unsigned pct) {
 
 struct drs40_ctrl {
   unsigned pct, good_windows, cooldown_windows, samples;
+  unsigned target_milli;   /* real-FPS target x1000; 0 = 40000 (v0.9). Thresholds scale with it (38.5 / 39.5 at 40). */
   uint64_t last_us, last_calls;
 };
 
@@ -41,16 +42,18 @@ static inline int drs40_step(struct drs40_ctrl *c, uint64_t now_us,
   c->last_calls = calls;
   unsigned fps = (unsigned)(frames * 1000000000ULL / dt);
   if (fps_milli) *fps_milli = fps;
+  const unsigned tgt = c->target_milli ? c->target_milli : 40000u;
+  const unsigned lo = tgt / 80u * 77u, hi = tgt / 80u * 79u;   /* 40000 -> 38500 / 39500 */
   c->samples++;
   if (c->cooldown_windows) c->cooldown_windows--;
-  if (fps < 38500) {
+  if (fps < lo) {
     c->good_windows = 0;
     c->cooldown_windows = 6;
     if (c->pct > GK_DRS_MIN_PCT) {
       c->pct -= GK_DRS_STEP_PCT;
       return -1;
     }
-  } else if (fps >= 39500) {
+  } else if (fps >= hi) {
     if (c->good_windows < 5) c->good_windows++;
     if (c->good_windows >= 5 && !c->cooldown_windows && c->pct < GK_DRS_MAX_PCT) {
       c->good_windows = 0;

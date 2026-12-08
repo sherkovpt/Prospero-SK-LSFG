@@ -1,6 +1,7 @@
 /* gk game patches - shared by boot3 (applies them while GTA VI starts) and the in-game menu (switches them).
  *
- *   /data/lpz/gk-patches.txt         built-in patch switches, key=0|1 (missing file or key = the v0.9 default)
+ *   /data/lpz/gk-patches.txt         built-in patch switches, key=0|1, and target_fps=30|40|50 (missing file or key =
+ *                                    the v0.9 default)
  *   /data/lpz/patches/<name>.xml     the player's own patches, PS Patch System XML format
  *   /data/user/patches/xml_prospero/PPSA38500.xml   the PS Patch System's own file (read too, never changed)
  *   /data/lpz/switches/xml-<id>      an empty file: that XML entry is switched on (the menu creates/removes it)
@@ -25,8 +26,10 @@ struct gk_patch_cfg {
   int weather_fix;       /* WEATHER_FIX      (v0.9: on) */
   int perf_graphics;     /* GFX_FIX + low reflections map + low BVH (v0.9: on; frees GPU time for LSFG) */
   int xml;               /* apply the switched-on XML entries at all (master switch) */
+  int target_fps;        /* game frame-time target: 30, 40 (v0.9) or 50. The menu's FPS lock holds the game at it. */
 };
-static const struct gk_patch_cfg GK_PATCH_DEFAULTS = {1, 1, 1, 1};
+static const struct gk_patch_cfg GK_PATCH_DEFAULTS = {1, 1, 1, 1, 40};
+static int gk_target_ok(int v) { return v == 30 || v == 40 || v == 50; }
 
 static const struct { const char *key; size_t off; } GK_PATCH_KEYS[] = {
   {"motion_blur_off", __builtin_offsetof(struct gk_patch_cfg, motion_blur_off)},
@@ -47,6 +50,7 @@ static void gk_patch_cfg_load(struct gk_patch_cfg *c) {
       if (!strncmp(l, GK_PATCH_KEYS[i].key, n) && l[n] == '=')
         *(int *)((char *)c + GK_PATCH_KEYS[i].off) = atoi(l + n + 1) != 0;
     }
+    if (!strncmp(l, "target_fps=", 11) && gk_target_ok(atoi(l + 11))) c->target_fps = atoi(l + 11);
   }
   fclose(f);
 }

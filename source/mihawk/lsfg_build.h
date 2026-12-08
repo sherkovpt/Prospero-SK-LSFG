@@ -6,6 +6,9 @@
 /* versao de distribuicao: so o MihawkGen (nenhum shader do Lossless.dll no programa). Os outros tipos ficam vazios,
  * e o menu/config nunca os escolhem. */
 #include "../lsfg/lsfg_types.h"
+#ifdef GK_MENU
+#include "gk/gk_theme.h"
+#endif
 static const struct lp_pipe LP50, LP65, LP75, LQ50, LH50;
 static struct lp_pipe LG50;
 static unsigned char *g_lsfg_pack;
@@ -126,8 +129,15 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   LG50.cap_w = h.cap_w; LG50.cap_h = h.cap_h; LG50.cap_x = h.cap_x; LG50.cap_y = h.cap_y;
   LG50.need_ext = h.need_ext;
   g_lsfg_pack = b;
+#ifdef GK_MENU
+  char theme[96];
+  gk_theme_apply(&LG50, theme, sizeof theme);
+  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s",
+           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme);
+#else
   snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation",
            h.nkernels, h.npasses, (unsigned long long)(h.total >> 20));
+#endif
   return 1;
 }
 #ifdef WITH_VG   /* "Game vectors": frame gen from the game's own motion vectors and depth only (no network, no Lossless) */

@@ -169,7 +169,9 @@ static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
  * after the third display buffer has been registered. */
 static int apply_live_fps(pid_t pid, FILE *f) {
   #ifdef LPZ_TIMING_ONLY
-  #ifdef GK_DRS40
+  #if defined(GK_DRS40) && defined(GK_MENU)
+  const uint32_t target_fps = (uint32_t)gk_session_fps();   /* the menu's target, as boot3 applied it */
+  #elif defined(GK_DRS40)
   const uint32_t target_fps = 40;
   #else
   const uint32_t target_fps = 60;
@@ -386,6 +388,9 @@ static void ov_update(pid_t pid, struct mh_state *s) {
   struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
   uint64_t now = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
   uint32_t on = (uint32_t)g_set.fps;
+#ifdef GK_MENU
+  if (on) on |= (uint32_t)gk_session_fps() << 8 | (g_gk_lock ? 0x10000u : 0u);   /* gk/overlay_gk.comp colours */
+#endif
   if (g_lt && now > g_lt) {
     double dt = (now - g_lt) / 1e6;
     /* mesma ordem da struct: ov_on, ov_real10, ov_tela10 */
@@ -1043,6 +1048,9 @@ int main(void) {
   }
 #endif
   s.fila_max = g_set.fila; s.fg_on = g_set.fg;
+#ifdef GK_MENU
+  s.pace_ticks = gk_pace_ticks();
+#endif
   s.mask_c1 = COMBOS[g_set.c_menu].mask; s.mask_c2 = COMBOS[g_set.c_fg].mask;
   for (int i = 0; i < 2; i++) g_game[i] = kernel_proc_getlong(pid, BASE + 0xE3BEE20 + i * 32);
   uint32_t gst[15];
@@ -1281,6 +1289,9 @@ int main(void) {
     #endif
     #ifdef GK_DRS40
     struct drs40_ctrl drs_ctrl = {.pct = GK_DRS_START_PCT};
+    #ifdef GK_MENU
+    drs_ctrl.target_milli = (unsigned)gk_session_fps() * 1000u;
+    #endif
     #endif
     for (int t = 0; ; t++) {
 #ifdef GK_CLOSE_DRAIN
@@ -1329,6 +1340,14 @@ int main(void) {
       if (pad_rc == 0 && (t == 10 || t % 60 == 30))
         fprintf(f, "t=%d pad: reads=%u handles=%u buttons_seen=%#x masked=%u rc=%d menu=%d\n", t, s.pad_seq,
                 s.gk_pad_handles, s.pad_or, s.pad_masked, (int)s.pad_rc, g_menu_open);
+      if (t % 30 == 15 && g_gk_tsc_mhz > 0) {
+        static uint32_t last_waits, last_resync; static uint64_t last_ticks;
+        uint32_t w = s.pace_waits - last_waits;
+        fprintf(f, "t=%d fps lock: %s target=%d waits=%u avg_wait=%.2f ms resync=%u\n", t, s.pace_ticks ? "on" : "off",
+                gk_session_fps(), w, w ? (s.pace_wait_ticks - last_ticks) / g_gk_tsc_mhz / 1000.0 / w : 0.0,
+                s.pace_resync - last_resync);
+        last_waits = s.pace_waits; last_resync = s.pace_resync; last_ticks = s.pace_wait_ticks;
+      }
 #endif
       if (!active_reported && s.stage == 5 && s.gen_frames >= 10) {
         active_reported = 1;
