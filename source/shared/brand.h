@@ -1,4 +1,4 @@
-/* Prospero FG branding. The Prospero FG build (GK_MENU) shows its own name in PS5 notifications; the shared sources
+/* Prospero-SK-LSFG branding. The Prospero-SK-LSFG build (GK_MENU) shows its own name in PS5 notifications; the shared sources
  * keep the texts of the profiles they came from ("LPZ Framegen: ...", "gk-lzp-lsfg: ..."), and brand_msg swaps that
  * leading name. Other builds are unchanged. */
 #pragma once
@@ -6,7 +6,7 @@
 #include <string.h>
 
 #ifdef GK_MENU
-#define GK_BRAND "Prospero FG"
+#define GK_BRAND "Prospero-SK-LSFG"
 #endif
 
 static const char *brand_msg(const char *msg, char *out, size_t cap) {

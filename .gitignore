@@ -8,4 +8,5 @@ local-builder/
 test-logs/
 install/payload/gk-lzp-lsfg-drs40-trial.elf
 install/payload/prospero-fg.elf
+install/payload/prospero-sk-lsfg.elf
 install/payload/gk-lzp-lsfg-v0.10.elf

@@ -1,6 +1,6 @@
 # In-game overlay menu and game patches
 
-Prospero FG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
+Prospero-SK-LSFG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
 - an **in-game overlay menu** in a sunset-neon theme and a thin **status bar** across the top of the
   screen (after onionHEN's monitor bar), drawn into the game's frame (see [Theme](#theme));
@@ -13,7 +13,7 @@ The XML parser and the "whole entry or nothing" rules are adapted from
 [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0), which has the same menu and patch
 design.
 
-Build it with `build_prospero.sh` (same requirements as `build.sh`). It adds `-DGK_MENU -DGK_GAME_PATCHES`
+Build it with `build_prospero_sk_lsfg.sh` (same requirements as `build.sh`). It adds `-DGK_MENU -DGK_GAME_PATCHES`
 to the v0.9 flags. Without these two flags every source file builds exactly as before.
 
 ## The menu

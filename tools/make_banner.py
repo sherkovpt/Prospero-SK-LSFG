@@ -16,12 +16,13 @@ def glyph(ch):
     return font[c - 32 if c < 128 else c - 160 + 96]
 
 
-def text_mask(s, scale, cw=14):
-    """alpha mask of a line in the menu font, cw px per character before scaling (as the menu)"""
-    m = np.zeros((32, cw * len(s) + 4), np.float32)
+def text_mask(s, scale, cw=14, P=6):
+    """alpha mask of a line in the menu font, cw px per character before scaling (as the menu), with a margin of P px
+    so the title's glow is not cut at the mask's edge"""
+    m = np.zeros((32 + 2 * P, cw * len(s) + 4 + 2 * P), np.float32)
     for i, ch in enumerate(s):
-        m[:, i * cw:i * cw + 16] = np.maximum(m[:, i * cw:i * cw + 16], glyph(ch))
-    im = Image.fromarray((m * 255).astype(np.uint8)).resize((int(m.shape[1] * scale), int(32 * scale)), Image.BICUBIC)
+        m[P:P + 32, P + i * cw:P + i * cw + 16] = np.maximum(m[P:P + 32, P + i * cw:P + i * cw + 16], glyph(ch))
+    im = Image.fromarray((m * 255).astype(np.uint8)).resize((int(m.shape[1] * scale), int(m.shape[0] * scale)), Image.BICUBIC)
     return np.asarray(im, np.float32) / 255.0
 
 
@@ -82,10 +83,10 @@ img = img * (1 - cg) + gc * cg
 img[HOR - 1:HOR + 1] = img[HOR - 1:HOR + 1] * .3 + np.array([1, .45, .7]) * .7
 
 # title and subtitle in the menu font
-title = text_mask('PROSPERO FG', 4.2)
-put(img, title, (W - title.shape[1]) // 2, 108, (1, .97, .99), glow=PINK)
+title = text_mask('PROSPERO-SK-LSFG', 4.2)
+put(img, title, (W - title.shape[1]) // 2, 83, (1, .97, .99), glow=PINK)
 sub = text_mask('2x LSFG FRAME GENERATION  \xb7  GTA VI  \xb7  PS5', 1.05)
-put(img, sub, (W - sub.shape[1]) // 2, 262, (.75, .95, 1))
+put(img, sub, (W - sub.shape[1]) // 2, 256, (.75, .95, 1))
 
 # the status bar across the top, drawn at 4K as the shader does and scaled down
 BW, BH, CW, S = 3840, 80, 28, 2.0
@@ -102,7 +103,7 @@ a = (.45 * np.sin(np.pi * x))[:, None]
 bar[BH - 1] = bar[BH - 1] * (1 - a) + line * a
 txt = ''.join(s for s, _ in segs)
 cols = [c for s, c in segs for _ in s]
-big = np.asarray(Image.fromarray((text_mask(txt, S, CW // 2) * 255).astype(np.uint8)), np.float32) / 255.0
+big = np.asarray(Image.fromarray((text_mask(txt, S, CW // 2, P=0) * 255).astype(np.uint8)), np.float32) / 255.0
 x0, y0 = (BW - big.shape[1]) // 2, (BH - big.shape[0]) // 2
 colmap = np.zeros((big.shape[1], 3), np.float32)
 for i, c in enumerate(cols):

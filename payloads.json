@@ -1,19 +1,19 @@
 {
-  "name": "Prospero FG",
+  "name": "Prospero-SK-LSFG",
   "payloads": [
     {
-      "id": "prospero-fg",
-      "name": "Prospero FG",
+      "id": "prospero-sk-lsfg",
+      "name": "Prospero-SK-LSFG",
       "filename": "prospero-fg.elf",
-      "url": "https://github.com/sherkovpt/prospero-fg/releases/download/v0.1.1/prospero-fg.elf",
+      "url": "https://github.com/sherkovpt/Prospero-SK-LSFG/releases/download/v0.1.1/prospero-fg.elf",
       "description": "GTA VI PPSA38500 01.002.001: 2x LSFG frame generation for base PS5 with an in-game menu (L1+R1+Touchpad), status bar and PS Patch System XML patches. Requires your private lossless.pack.",
       "version": "v0.1.1",
       "last_update": "2026-12-08",
       "category": "Graphics",
       "checksum": "fa2e309e23080fee2c85218bc9b566089811a9510d5da8ba99f4cc6851c715fe",
       "author": "sherkovpt",
-      "details_url": "https://raw.githubusercontent.com/sherkovpt/prospero-fg/main/README.md",
-      "source": "https://github.com/sherkovpt/prospero-fg"
+      "details_url": "https://raw.githubusercontent.com/sherkovpt/Prospero-SK-LSFG/main/README.md",
+      "source": "https://github.com/sherkovpt/Prospero-SK-LSFG"
     }
   ]
 }

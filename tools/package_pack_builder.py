@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILDER = ROOT / "local-builder"
-ZIP = ROOT / "install" / "release" / "prospero-fg-dll-converter.zip"
+ZIP = ROOT / "install" / "release" / "prospero-sk-lsfg-dll-converter.zip"
 
 LAUNCHER = '''#!/usr/bin/env python3
 """Serve the builder only on this computer and open it in a browser."""
@@ -22,7 +22,7 @@ directory = Path(__file__).resolve().parent
 handler = partial(SimpleHTTPRequestHandler, directory=str(directory))
 server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
 url = f"http://127.0.0.1:{server.server_address[1]}/"
-print("Prospero FG DLL converter:", url, flush=True)
+print("Prospero-SK-LSFG DLL converter:", url, flush=True)
 print("Select your installed Lossless.dll in the browser. Press Ctrl+C here when done.", flush=True)
 webbrowser.open(url)
 try:
@@ -52,7 +52,7 @@ UNIX = '''#!/usr/bin/env sh
 cd "$(dirname "$0")" || exit 1
 exec python3 start-builder.py
 '''
-GUIDE = '''# Prospero FG DLL converter
+GUIDE = '''# Prospero-SK-LSFG DLL converter
 
 This tool extracts 25 LSFG shaders from **your own** Lossless Scaling 3.2.2+
 `Lossless.dll`, compiles them for PS5, and downloads `lossless.pack`. No DLL or
@@ -68,10 +68,10 @@ is required for first use.
    the shaders automatically; wait for **Done**.
 4. Click **Download lossless.pack**. With GTA VI closed, copy that file to
    `/data/lpz/lossless.pack` on the PS5 using Web File Manager or FTP.
-5. Cold boot, launch `prospero-fg.elf` once, then launch GTA VI.
+5. Cold boot, launch `prospero-sk-lsfg.elf` once, then launch GTA VI.
 
 Do not publish or share your generated pack. This is the gk-lzp-lsfg v0.9
-converter: it makes the no-Guard ABI-2 pack Prospero FG uses, which differs from
+converter: it makes the no-Guard ABI-2 pack Prospero-SK-LSFG uses, which differs from
 upstream LPZ's Guard pack builder.
 '''
 

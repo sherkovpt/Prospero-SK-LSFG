@@ -1,5 +1,5 @@
 #version 450
-// Prospero FG status bar: a thin, dark, opaque strip across the top of the screen with one line of centred text
+// Prospero-SK-LSFG status bar: a thin, dark, opaque strip across the top of the screen with one line of centred text
 // (after the monitor bar of onionHEN), e.g.
 //   GAME 40.1 FPS  |  LSFG 80.2 FPS  |  TARGET 40 LOCK  |  RES 50%  |  CPU 62C 35%  |  GPU 58C  |  RAM 9.8 GB
 // mihawk writes the text and a colour per character into the UI buffer once a second (gk_menu.h gk_bar_update).

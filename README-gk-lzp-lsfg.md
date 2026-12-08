@@ -14,7 +14,7 @@ DLL. Neither the DLL nor its shaders are distributed here.
 
 ## v0.10 (trial): in-game overlay menu and XML game patches
 
-`build_prospero.sh` builds the v0.9 profile plus an **in-game overlay menu** (hold **L1 + R1 + Touchpad**).
+`build_prospero_sk_lsfg.sh` builds the v0.9 profile plus an **in-game overlay menu** (hold **L1 + R1 + Touchpad**).
 The menu has the FPS counter, frame generation on/off, switches for the built-in game patches, and
 your own **PS Patch System XML patches**. They are read from `/data/lpz/patches/*.xml` and from the PS
 Patch System's `xml_prospero/PPSA38500.xml`, and boot3 applies them at launch, so the PS Patch System

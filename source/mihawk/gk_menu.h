@@ -258,7 +258,7 @@ static void gk_ui_build(void) {
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   char v[96], d[96];
   if (g_page == GP_MAIN) {
-    ui_line(0, 5, "  PROSPERO FG  ·  GTA VI");
+    ui_line(0, 5, "  PROSPERO-SK-LSFG  ·  GTA VI");
     ui_line(1, 3, "  2x LSFG  ·  " LPZ_VERSION);
     const int sfps = gk_session_fps();
     gk_onoff_item(3, g_sel == GM_FG, "Frame generation", g_set.fg);
@@ -287,7 +287,7 @@ static void gk_ui_build(void) {
       ui_line(12, 3, d);
     }
   } else if (g_page == GP_PATCHES) {
-    ui_line(0, 5, "  PROSPERO FG  >  GAME PATCHES");
+    ui_line(0, 5, "  PROSPERO-SK-LSFG  >  GAME PATCHES");
     ui_line(1, 3, "  Applied at the next game launch");
     gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
     gk_onoff_item(4, g_sel == GQ_WEATHER, "Weather variation fix", g_pcfg.weather_fix);
@@ -306,7 +306,7 @@ static void gk_ui_build(void) {
     };
     ui_line(11, 6, HELP[g_sel]);
   } else {
-    snprintf(v, sizeof v, "  PROSPERO FG  >  XML PATCHES  (%d)", g_nxml);
+    snprintf(v, sizeof v, "  PROSPERO-SK-LSFG  >  XML PATCHES  (%d)", g_nxml);
     ui_line(0, 5, v);
     ui_line(1, 3, g_pcfg.xml ? "  Cross: switch  ·  next launch" : "  XML patches are set to Ignore");
     if (!g_nxml) {
