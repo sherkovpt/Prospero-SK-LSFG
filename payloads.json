@@ -1,5 +1,6 @@
 {
   "name": "Prospero-SK-LSFG",
+  "icons_url": "icons.json",
   "payloads": [
     {
       "id": "prospero-sk-lsfg",
@@ -13,7 +14,8 @@
       "checksum": "68047c79504246f762833f0b5ae9b5d0e3fbecbd2f6ca2f12948458759bd6a03",
       "author": "sherkovpt",
       "details_url": "https://raw.githubusercontent.com/sherkovpt/Prospero-SK-LSFG/main/README.md",
-      "source": "https://github.com/sherkovpt/Prospero-SK-LSFG"
+      "source": "https://github.com/sherkovpt/Prospero-SK-LSFG",
+      "icon_key": "prospero-sk-lsfg"
     }
   ]
 }

@@ -132,7 +132,8 @@ This writes `install/payload/prospero-sk-lsfg.elf`. The ELF contains no Lossless
   no-Guard pack. The ZIP holds no DLL and no shader.
 - The menu and status bar shaders are in `source/mihawk/gk/`. `source/mihawk/gk/compile.sh` rebuilds
   them (glslang and Mesa RADV), and `tools/mk_gk_kernels.py` regenerates `gk_kernels.h`.
-- `tools/make_banner.py` draws the banner above (numpy and Pillow).
+- `tools/make_banner.py` draws the banner above, and `tools/make_icon.py` the payload icon and `icons.json`,
+  the icon catalog Payload Manager reads (numpy and Pillow).
 
 ## Credits and license
 
