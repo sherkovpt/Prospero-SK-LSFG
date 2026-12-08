@@ -180,7 +180,7 @@ int main(void) {
     }
     uint8_t display_fmt = 0;
     if (ok) kernel_proc_copyout(pid, BASE + 0xE7BBA94, &display_fmt, sizeof display_fmt);
-    snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr_bloqueado=%d formato=%u (%s)",
+    snprintf(line, sizeof line, "cycle %d: game pid=%d 3rd buffer=%d hdr_blocked=%d format=%u (%s)",
              ciclo, pid, ok, hdr, display_fmt, display_fmt == 24 ? "HDR" : display_fmt == 28 ? "SDR" : "unknown"); logf2(line);
     if (hdr) {
 #ifdef GK_HDR_AUTO
@@ -221,7 +221,7 @@ int main(void) {
     }
     /* 3. espera o jogo fechar */
     while (find_game() == pid) nap(2);
-    snprintf(line, sizeof line, "ciclo %d: jogo fechou", ciclo); logf2(line);
+    snprintf(line, sizeof line, "cycle %d: game closed", ciclo); logf2(line);
 #ifdef GK_ONE_SESSION
     logf2("one-session mode: no new boot3 or injector until a cold reboot");
     for (;;) nap(10);  /* keep auto.pid fresh, preventing a second launcher */

@@ -26,6 +26,26 @@ const int CW = 28, TH = 64, TY = (BARH - TH) / 2;
 const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.70, 0.45, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
 
 uint byteAt(int off) { return (ui.w[off >> 2] >> ((off & 3) * 8)) & 0xffu; }
+
+// HDR (UI byte 4 = 1, gk_menu.h GK_UI_HDR): the frame holds PQ-encoded BT.2020. Colours here are SDR (sRGB, gamma 2.2),
+// so they are converted with white at 203 nits (BT.2408's graphics white). hdrToSdr is the exact inverse of sdrToHdr,
+// (sign-preserving powers, so colours outside BT.709 survive too), so a pixel that is read and written back unchanged keeps its value.
+const float PQ_M1 = 0.1593017578125, PQ_M2 = 78.84375, PQ_C1 = 0.8359375, PQ_C2 = 18.8515625, PQ_C3 = 18.6875;
+const float SDR_WHITE = 203.0 / 10000.0;
+bool hdrOn() { return byteAt(4) == 1u; }
+vec3 pqEncode(vec3 y) { vec3 m = pow(max(y, 0.0), vec3(PQ_M1)); return pow((PQ_C1 + PQ_C2 * m) / (1.0 + PQ_C3 * m), vec3(PQ_M2)); }
+vec3 pqDecode(vec3 e) { vec3 p = pow(max(e, 0.0), vec3(1.0 / PQ_M2)); return pow(max(p - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * p), vec3(1.0 / PQ_M1)); }
+vec3 sdrToHdr(vec3 c) {
+	vec3 l = sign(c) * pow(abs(c), vec3(2.2));                // sign-preserving: exact inverse below
+	vec3 w = vec3(dot(vec3(0.627403896, 0.329283038, 0.043313066), l), dot(vec3(0.069097289, 0.919540395, 0.011362316), l), dot(vec3(0.016391439, 0.088013308, 0.895595253), l));   // BT.709 -> BT.2020
+	return pqEncode(w * SDR_WHITE);
+}
+vec3 hdrToSdr(vec3 e) {
+	vec3 w = pqDecode(e) / SDR_WHITE;
+	vec3 l = vec3(dot(vec3(1.660491002, -0.587641139, -0.072849863), w), dot(vec3(-0.124550475, 1.132899897, -0.008349423), w), dot(vec3(-0.018150763, -0.100578898, 1.118729661), w));   // its inverse
+	return sign(l) * pow(abs(l), vec3(1.0 / 2.2));
+}
+vec3 outColour(vec3 c) { return hdrOn() ? sdrToHdr(c) : c; }
 vec3 colour(uint k) {
 	if (k == 1u) return vec3(0.72, 0.70, 0.80);       // dim: units and separators
 	if (k == 2u) return PINK;
@@ -70,5 +90,5 @@ void main() {
 		c = mix(c, vec3(0.0), 0.7 * sh);
 		c = mix(c, colour(byteAt(CLR + col)), clamp(glyphS(ch, p) * 1.15, 0.0, 1.0));
 	}
-	imageStore(target, q, vec4(c, 1.0));
+	imageStore(target, q, vec4(outColour(c), 1.0));
 }

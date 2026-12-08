@@ -321,7 +321,7 @@ static int try_patch(pid_t pid) {
   { uint8_t rec[0x80]; int used = 0;
     if (kernel_proc_copyout(pid, CAVE_STATE, rec, sizeof rec)) return 0;
     for (size_t i = 0; i < sizeof rec; i++) used |= rec[i];
-    if (used) { fprintf(g_log, "registro do 3o buffer (%#llx) em uso por outra coisa: nada aplicado\n", (unsigned long long)CAVE_STATE); return -8; } }
+    if (used) { fprintf(g_log, "3rd buffer registration (%#llx) already in use: nothing applied\n", (unsigned long long)CAVE_STATE); return -8; } }
   /* Validate every owner-specific hook before shrinking the game's pool.
    * The previous order could leave a smaller pool when the cave hook was
    * already occupied by a second patch. */
@@ -458,7 +458,7 @@ static int apply_fix_group(pid_t pid, const struct fix_site *s, int n, const cha
     if (memcmp(cur, s[i].patch, s[i].len)) done = 0;
   }
   if (done) { fprintf(g_log, "%s: ja estava aplicada\n", name); return 1; }
-  if (!orig) { fprintf(g_log, "%s: bytes diferentes do esperado, nao aplicada\n", name); return 0; }
+  if (!orig) { fprintf(g_log, "%s: bytes differ from the expected ones, not applied\n", name); return 0; }
   int written = 0;
   for (int i = 0; i < n; i++) {
     written = i + 1;
@@ -485,7 +485,7 @@ int main(void) {
   rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
   g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
   setvbuf(g_log, NULL, _IONBF, 0);
-  fprintf(g_log, "lpz framegen boot3 %s: esperando o GTA VI abrir\n", LPZ_VERSION);
+  fprintf(g_log, "boot3 %s: waiting for GTA VI to start\n", LPZ_VERSION);
   #ifdef LPZ_HEADLESS
   #ifdef LPZ_NO_120
   g_fps.refresh_hz = 60;
@@ -534,7 +534,7 @@ int main(void) {
 #endif
   up_load();
 #endif
-  if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }
+  if (find_game() > 0) { fprintf(g_log, "the game is already running: close it and run again\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }
 #ifndef WAIT_FOREVER
   notify("LPZ Framegen: ready. Start GTA VI");
 #endif
@@ -544,7 +544,7 @@ int main(void) {
 #else
   while (ms_now() - start < 600000) { pid = find_game(); if (pid > 0) break; usleep(1000); }
 #endif
-  if (pid <= 0) { fprintf(g_log, "o jogo nao abriu em 10 min\n"); fclose(g_log); notify("LPZ Framegen: timed out"); return 1; }
+  if (pid <= 0) { fprintf(g_log, "the game did not start within 10 min\n"); fclose(g_log); notify("LPZ Framegen: timed out"); return 1; }
   fprintf(g_log, "pid=%d achado em %ld ms\n", pid, ms_now() - start);
   int r = 0, tries = 0;
   int idle = 0;
@@ -668,7 +668,7 @@ int main(void) {
     if (r != 0) break;
     usleep(1000);
   }
-  fprintf(g_log, "resultado=%d tentativas=%d (sem congelar, esperando o eboot: %d)\n", r, tries, idle);
+  fprintf(g_log, "result=%d attempts=%d (no freeze, waiting for the eboot: %d)\n", r, tries, idle);
 #ifdef GK_GAME_PATCHES
   up_mark_unapplied("this payload's own patches were not applied (see boot3.txt)");
   up_write_list();

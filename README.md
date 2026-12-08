@@ -29,6 +29,13 @@
 
 ## What's new
 
+### v0.1.4 · 8 December 2026
+
+- **CPU use and RAM on the status bar.**
+- **Correct colours in HDR:** the menu and the status bar are no longer too bright.
+- **LSFG starts sooner** after loading into the game.
+- **XML patches page:** full descriptions, and a warning when two patches should not be on together.
+
 ### v0.1.3 · 8 December 2026
 
 - **Notifications now show the Prospero-SK-LSFG icon.**

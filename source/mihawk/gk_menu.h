@@ -17,8 +17,9 @@
 #pragma once
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/sysctl.h>
-#include <errno.h>
+#include <time.h>
+#include <ctype.h>
+#include <strings.h>
 #include "../shared/gk_patches_cfg.h"
 int sceKernelGetCpuTemperature(int *);
 int sceKernelGetSocSensorTemperature(int, int *);
@@ -59,7 +60,7 @@ static void gk_settings_save(void) {
 
 /* ---- the XML list boot3 wrote at this launch ---- */
 #define GK_XML_MAX 64
-struct gk_xml { uint32_t id; char state[12], name[96], note[96], why[96]; int on; };
+struct gk_xml { uint32_t id; char state[12], name[96], note[256], why[96]; int on; };
 static struct gk_xml g_xml[GK_XML_MAX];
 static int g_nxml, g_xml_dirty;
 static int gk_flag_on(uint32_t id) {
@@ -103,12 +104,63 @@ static void gk_xml_load(FILE *log) {
   fclose(f);
   if (log) fprintf(log, "gk menu: %d XML entr%s listed\n", g_nxml, g_nxml == 1 ? "y" : "ies");
 }
+/* Patches that must not be on together, read from their notes (the XML Note attribute), as patch authors write them:
+ *   "Use this OR <name>, not both"     -> conflicts with the entry called <name> (either way round)
+ *   "only one <word> ..." (any case)   -> conflicts with every other entry whose note says "only one <word>"
+ * e.g. 60 FPS / 40 FPS, 1080p / 720p, the PS5 Pro presets, the Ultrawide patches. */
+static const char *gk_ifind(const char *h, const char *n) {
+  for (size_t k = strlen(n); *h; h++) if (!strncasecmp(h, n, k)) return h;
+  return NULL;
+}
+static int gk_xml_or_name(const struct gk_xml *x, char *out, size_t cap) {   /* <name> of "this OR <name>, not both" */
+  const char *a = gk_ifind(x->note, "this or "); if (!a) return 0;
+  a += 8;
+  const char *b = gk_ifind(a, ", not both"); if (!b || b == a) return 0;
+  size_t n = (size_t)(b - a); if (n >= cap) n = cap - 1;
+  memcpy(out, a, n); out[n] = 0; return 1;
+}
+static int gk_xml_one_of(const struct gk_xml *x, char *out, size_t cap) {    /* <word> of "only one <word>" */
+  const char *a = gk_ifind(x->note, "only one "); if (!a) return 0;
+  a += 9;
+  size_t n = 0; while (a[n] && a[n] != ' ' && a[n] != '.' && a[n] != ',' && n < cap - 1) n++;
+  if (!n) return 0;
+  for (size_t i = 0; i < n; i++) out[i] = (char)tolower((unsigned char)a[i]);
+  out[n] = 0; return 1;
+}
+static int gk_xml_conflict(int i, int j) {
+  if (i == j) return 0;
+  char p[96], q[96];
+  if (gk_xml_or_name(&g_xml[i], p, sizeof p) && !strcasecmp(p, g_xml[j].name)) return 1;
+  if (gk_xml_or_name(&g_xml[j], p, sizeof p) && !strcasecmp(p, g_xml[i].name)) return 1;
+  return gk_xml_one_of(&g_xml[i], p, sizeof p) && gk_xml_one_of(&g_xml[j], q, sizeof q) && !strcmp(p, q);
+}
+/* the first entry switched on that conflicts with entry i, or -1 */
+static int gk_xml_clash(int i) {
+  for (int j = 0; j < g_nxml; j++) if (g_xml[j].on && strcmp(g_xml[j].state, "na") && gk_xml_conflict(i, j)) return j;
+  return -1;
+}
+/* word-wrap s into lines of at most w characters; returns the number of lines written (at most nl); the last ends in
+ * ".." when the text does not fit */
+static int gk_wrap(const char *s, int w, char out[][MH_UI_COLS + 1], int nl) {
+  int k = 0;
+  while (*s && k < nl) {
+    while (*s == ' ') s++;
+    int n = (int)strlen(s);
+    if (n <= w) { snprintf(out[k++], MH_UI_COLS + 1, "%s", s); break; }
+    if (k == nl - 1) { int c = w - 2; while (c > w / 2 && s[c] != ' ') c--; snprintf(out[k++], MH_UI_COLS + 1, "%.*s..", c, s); break; }
+    int c = w; while (c > 0 && s[c] != ' ') c--;
+    if (c == 0) c = w;
+    snprintf(out[k++], MH_UI_COLS + 1, "%.*s", c, s);
+    s += c;
+  }
+  return k;
+}
 
 /* ---- pages ---- */
 enum { GP_MAIN, GP_PATCHES, GP_XML };
 enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_PATCHES, GM_CLOSE, GM_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
-#define GK_XML_ROWS 8                       /* rows 3..10 */
+#define GK_XML_ROWS 7                       /* rows 3..9; 10: state, 11-12: the note */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
 static int g_xml_top;                       /* first entry shown */
 
@@ -153,20 +205,63 @@ static void gk_bar_put(const char *s, int colour) {
   }
 }
 /* ---- console metrics for the bar, read once a second in this process. Each one is left out of the bar when its call
- * fails. CPU and SoC temperature: libkernel (as the SDK's hwinfo sample). CPU use: FreeBSD kern.cp_time, all cores.
- * RAM: hw.physmem minus the free pages of vm.stats. The SoC sensor is shown as GPU: the GPU sits on that chip and no
- * GPU-only sensor or GPU load figure is exposed to a payload. The first sample is logged in full (mihawk.txt). */
+ * fails or the function is missing (weak imports). The SoC sensor is shown as GPU: the GPU sits on that chip and no
+ * GPU-only sensor or GPU load figure is exposed to a payload. sysctlbyname is refused on the console, so CPU use and RAM
+ * follow PrefBar's telemetry (GPL-3.0, github.com/X1NONs/PrefBar), which takes them from etaHEN's shellui:
+ *   CPU use: the user + system time of the eight SceIdleCpu<n> idle threads (sceKernelGetCpuUsage); a core's use is
+ *            100 % minus the share of the interval its idle thread ran. The bar shows the average of the cores.
+ *   RAM:     get_page_table_stats(1, 1, &total_mb, &free_mb).
+ * The first sample is logged (mihawk.txt, "gk bar metrics:"). */
 struct gk_sys { int cpu_t, soc_t, cpu_pct, ram_mb10; };
-static long g_cp_last[5];
+struct gk_thread_stat { int32_t lo_data; uint32_t tid; int64_t user_s, user_ns, sys_s, sys_ns; };   /* 0x28 bytes */
+_Static_assert(sizeof(struct gk_thread_stat) == 0x28, "sceKernelGetCpuUsage record");
+extern int sceKernelGetCpuUsage(struct gk_thread_stat *, int32_t *) __attribute__((weak));
+extern int sceKernelGetThreadName(uint32_t, char *) __attribute__((weak));
+extern int get_page_table_stats(int, int, int *, int *) __attribute__((weak));
+#define GK_NCORES 8
+#define GK_MAX_THREADS 3072
+static struct gk_thread_stat g_threads[GK_MAX_THREADS];
+static uint32_t g_idle_tid[GK_NCORES];
+static unsigned g_idle_mask, g_prev_mask;
+static double g_prev_idle[GK_NCORES], g_prev_t[GK_NCORES];
 static int g_sys_logged;
 static FILE *g_sys_log;
-static unsigned long gk_sysctl_ul(const char *name, int *ok) {
-  unsigned long v = 0; size_t n = sizeof v;
-  unsigned int u = 0;
-  if (sysctlbyname(name, &v, &n, NULL, 0) == 0 && n == sizeof v) { *ok = 1; return v; }
-  n = sizeof u;
-  if (sysctlbyname(name, &u, &n, NULL, 0) == 0 && n == sizeof u) { *ok = 1; return u; }
-  *ok = 0; return 0;
+static double gk_now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+/* average CPU use in %, or -1; *nthreads and *ncores for the log */
+static int gk_cpu_use(int *nthreads, int *ncores) {
+  *nthreads = -1; *ncores = 0;
+  if (!sceKernelGetCpuUsage) return -1;
+  int32_t n = GK_MAX_THREADS;
+  if (sceKernelGetCpuUsage(g_threads, &n) != 0 || n <= 0) return -1;
+  if (n > GK_MAX_THREADS) n = GK_MAX_THREADS;
+  *nthreads = n;
+  if (g_idle_mask != (1u << GK_NCORES) - 1 && sceKernelGetThreadName) {     /* find the idle threads */
+    for (int i = 0; i < n; i++) {
+      char name[0x40] = {0}; int core = -1;
+      if (sceKernelGetThreadName(g_threads[i].tid, name) == 0 && sscanf(name, "SceIdleCpu%d", &core) == 1 &&
+          core >= 0 && core < GK_NCORES && !(g_idle_mask & (1u << core))) {
+        g_idle_tid[core] = g_threads[i].tid; g_idle_mask |= 1u << core;
+      }
+    }
+  }
+  const double now = gk_now_s();
+  double sum = 0; int cnt = 0;
+  for (int c = 0; c < GK_NCORES; c++) {
+    if (!(g_idle_mask & (1u << c))) continue;
+    int i = 0;
+    while (i < n && g_threads[i].tid != g_idle_tid[c]) i++;
+    if (i == n) { g_idle_mask &= ~(1u << c); g_prev_mask &= ~(1u << c); continue; }   /* gone: find it again */
+    const double idle = g_threads[i].user_s + g_threads[i].user_ns / 1e9 + g_threads[i].sys_s + g_threads[i].sys_ns / 1e9;
+    if ((g_prev_mask & (1u << c)) && now > g_prev_t[c]) {
+      double f = (idle - g_prev_idle[c]) / (now - g_prev_t[c]);
+      if (f > 1) f = 1;
+      if (f < 0) f = 0;
+      sum += (1 - f) * 100; cnt++;
+    }
+    g_prev_idle[c] = idle; g_prev_t[c] = now; g_prev_mask |= 1u << c;
+  }
+  *ncores = __builtin_popcount(g_idle_mask);
+  return cnt ? (int)(sum / cnt + .5) : -1;
 }
 static void gk_sys_sample(struct gk_sys *m) {
   m->cpu_t = m->soc_t = m->cpu_pct = m->ram_mb10 = -1;
@@ -174,35 +269,17 @@ static void gk_sys_sample(struct gk_sys *m) {
   if (!rc_c && t > 0 && t < 125) m->cpu_t = t;
   int rc_s = sceKernelGetSocSensorTemperature(0, &t);
   if (!rc_s && t > 0 && t < 125) m->soc_t = t;
-  long cp[5] = {0}; size_t n = sizeof cp;
-  int rc_cp = sysctlbyname("kern.cp_time", cp, &n, NULL, 0), err_cp = rc_cp ? errno : 0;
-  if (!rc_cp && n == sizeof cp) {
-    long busy = 0, all = 0;
-    for (int i = 0; i < 5; i++) { long d = cp[i] - g_cp_last[i]; all += d; if (i != 4) busy += d; }
-    if (g_cp_last[4] && all > 0 && busy >= 0) m->cpu_pct = (int)(busy * 100 / all);
-    memcpy(g_cp_last, cp, sizeof cp);
-  }
-  int ok_p, ok_f, ok_s;
-  unsigned long phys = gk_sysctl_ul("hw.physmem", &ok_p), fr = gk_sysctl_ul("vm.stats.vm.v_free_count", &ok_f);
-  unsigned long pg = gk_sysctl_ul("vm.stats.vm.v_page_size", &ok_s);
-  if (ok_p && ok_f && ok_s && pg && phys > fr * pg) m->ram_mb10 = (int)((phys - fr * pg) * 10 / (1024UL * 1024 * 1024));
+  int nthreads, ncores;
+  m->cpu_pct = gk_cpu_use(&nthreads, &ncores);
+  int total = 0, fr = 0, rc_m = get_page_table_stats ? get_page_table_stats(1, 1, &total, &fr) : -2;
+  if (rc_m != -1 && rc_m != -2 && total > 0 && total <= 20480 && fr >= 0 && fr <= total)
+    m->ram_mb10 = (total - fr) * 10 / 1024;
   if (!g_sys_logged && g_sys_log) {
     g_sys_logged = 1;
-    /* diagnosis: every sysctlbyname failed in the first test; try the numeric hw.physmem and keep the errors */
-    int mib[2] = {6 /* CTL_HW */, 5 /* HW_PHYSMEM */}; unsigned long pm = 0; size_t pn = sizeof pm;
-    int rc_pm = sysctl(mib, 2, &pm, &pn, NULL, 0), err_pm = rc_pm ? errno : 0;
-    int nm[24]; size_t nn = 24; int rc_nm = sysctlnametomib("kern.cp_time", nm, &nn), err_nm = rc_nm ? errno : 0;
-    fprintf(g_sys_log, "gk bar metrics: cp_time errno=%d; hw.physmem by number rc=%d errno=%d value=%lu; "
-            "nametomib(kern.cp_time) rc=%d errno=%d len=%zu\n", err_cp, rc_pm, err_pm, pm, rc_nm, err_nm, nn);
-    int ok; char sens[96]; int k = 0;
-    for (int i = 0; i < 6 && k < (int)sizeof sens - 12; i++) {
-      int st = 0, r = sceKernelGetSocSensorTemperature(i, &st);
-      k += snprintf(sens + k, sizeof sens - k, " %d=%d%s", i, r ? -1 : st, r ? "!" : "");
-    }
-    fprintf(g_sys_log, "gk bar metrics: cpu_temp rc=%d soc sensors:%s cp_time rc=%d len=%zu physmem=%lu pages: size=%lu "
-            "total=%lu free=%lu inactive=%lu wired=%lu active=%lu\n", rc_c, sens, rc_cp, n, phys, pg,
-            gk_sysctl_ul("vm.stats.vm.v_page_count", &ok), fr, gk_sysctl_ul("vm.stats.vm.v_inactive_count", &ok),
-            gk_sysctl_ul("vm.stats.vm.v_wire_count", &ok), gk_sysctl_ul("vm.stats.vm.v_active_count", &ok));
+    fprintf(g_sys_log, "gk bar metrics: cpu_temp rc=%d soc rc=%d; cpu use: GetCpuUsage %s, %d threads, %d of %d idle "
+            "threads found; RAM: get_page_table_stats %s rc=%d total=%d MB free=%d MB\n", rc_c, rc_s,
+            sceKernelGetCpuUsage ? "present" : "missing", nthreads, ncores, GK_NCORES,
+            get_page_table_stats ? "present" : "missing", rc_m, total, fr);
   }
 }
 static void gk_bar_sep(void);
@@ -253,9 +330,18 @@ static void gk_bar_update(pid_t pid, uint32_t real10, uint32_t out10, int drs_pc
 }
 static void gk_bar_sep(void) { gk_bar_put("  |  ", GB_DIM); }
 
+/* UI buffer byte 4: 1 when the game outputs HDR (PQ, BT.2020). gk/menu_gk.comp and gk/overlay_gk.comp then convert
+ * their SDR colours (sRGB, white at 203 nits as BT.2408 recommends for graphics) instead of writing them unchanged */
+#define GK_UI_HDR 4
+static int g_gk_hdr;
+static void gk_hdr_push(pid_t pid, int hdr) {
+  g_gk_hdr = hdr; g_ui[GK_UI_HDR] = (uint8_t)hdr;
+  kernel_proc_copyin(pid, &g_ui[GK_UI_HDR], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_HDR, 1);
+}
 static void gk_ui_build(void) {
   memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
+  g_ui[GK_UI_HDR] = (uint8_t)g_gk_hdr;
   char v[96], d[96];
   if (g_page == GP_MAIN) {
     ui_line(0, 5, "  PROSPERO-SK-LSFG  ·  GTA VI");
@@ -316,22 +402,32 @@ static void gk_ui_build(void) {
     }
     for (int r = 0; r < GK_XML_ROWS && g_xml_top + r < g_nxml; r++) {
       const struct gk_xml *x = &g_xml[g_xml_top + r];
-      const char *val = !strcmp(x->state, "na") ? "N/A" : x->on ? "On" : "Off";
+      const int na = !strcmp(x->state, "na"), clash = x->on && !na && gk_xml_clash(g_xml_top + r) >= 0;
+      const char *val = na ? "N/A" : clash ? "On !" : x->on ? "On" : "Off";
       gk_trunc(d, sizeof d, x->name, MH_UI_COLS - 3 - 11);
-      gk_item(3 + r, g_sel == g_xml_top + r, d, val, val[0] == 'O' && val[1] == 'n' ? GV_ON : GV_OFF);
+      gk_item(3 + r, g_sel == g_xml_top + r, d, val, clash ? GV_NUM : x->on && !na ? GV_ON : GV_OFF);
     }
     if (g_nxml && g_sel < g_nxml) {
       const struct gk_xml *x = &g_xml[g_sel];
       const char *st = x->state;
-      if (!strcmp(st, "applied")) snprintf(v, sizeof v, "Applied at this launch");
-      else if (!strcmp(st, "already")) snprintf(v, sizeof v, "Already in place at this launch");
-      else if (!strcmp(st, "skipped") || !strcmp(st, "na")) snprintf(v, sizeof v, "%s: %s", st[0] == 's' ? "Skipped" : "Cannot be used", x->why);
-      else snprintf(v, sizeof v, "%s", x->note[0] ? x->note : "Not applied at this launch");
-      gk_trunc(d, sizeof d, v, MH_UI_COLS - 5);
-      char l2[100]; snprintf(l2, sizeof l2, "  %s", d);
-      ui_line(11, 6, l2);
-      snprintf(v, sizeof v, "  %d / %d", g_sel + 1, g_nxml);
-      ui_line(12, 3, v);
+      const int clash = strcmp(st, "na") ? gk_xml_clash(g_sel) : -1;
+      if (!strcmp(st, "applied")) snprintf(d, sizeof d, "Applied at this launch");
+      else if (!strcmp(st, "already")) snprintf(d, sizeof d, "Already in place at this launch");
+      else if (!strcmp(st, "skipped") || !strcmp(st, "na")) snprintf(d, sizeof d, "%s", st[0] == 's' ? "Skipped at this launch" : "Cannot be used");
+      else snprintf(d, sizeof d, "Not applied at this launch");
+      char st_line[MH_UI_COLS + 1]; snprintf(st_line, sizeof st_line, "%-*s%2d/%-2d", MH_UI_COLS - 8, d, g_sel + 1, g_nxml);
+      snprintf(v, sizeof v, "  %s", st_line);
+      ui_line(10, 3, v);
+      /* the note in two lines; the second gives way to a conflict warning */
+      const char *txt = (!strcmp(st, "skipped") || !strcmp(st, "na")) && x->why[0] ? x->why : x->note;
+      char w[2][MH_UI_COLS + 1] = {{0}};
+      int nl = gk_wrap(txt, MH_UI_COLS - 4, w, clash >= 0 ? 1 : 2);
+      for (int k = 0; k < nl; k++) { snprintf(v, sizeof v, "  %s", w[k]); ui_line(11 + k, 6, v); }
+      if (clash >= 0) {
+        char nm[MH_UI_COLS]; gk_trunc(nm, sizeof nm, g_xml[clash].name, MH_UI_COLS - 22);
+        snprintf(v, sizeof v, "  ! Not together with: %s", nm);
+        ui_line(12, 1, v);
+      }
     }
   }
   snprintf(v, sizeof v, "  Quick on/off: %s", COMBOS[g_set.c_fg].name);
@@ -423,6 +519,11 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
         else if (gk_flag_set(x->id, !x->on)) {
           x->on = !x->on; g_xml_dirty = 1;
           if (log) fprintf(log, "gk menu: xml %08x \"%s\" -> %s\n", x->id, x->name, x->on ? "on" : "off");
+          const int c = x->on ? gk_xml_clash(g_sel) : -1;     /* warned, not blocked: the user decides */
+          if (c >= 0) {
+            char nm[MH_UI_COLS]; gk_trunc(nm, sizeof nm, g_xml[c].name, MH_UI_COLS - 22);
+            snprintf(g_msg, sizeof g_msg, "  ! Switch off %s first", nm);
+          }
         } else snprintf(g_msg, sizeof g_msg, "  Could not write the switch file");
       }
       if (g_page != GP_MAIN && gk_pcfg_changed() && !g_msg[0])

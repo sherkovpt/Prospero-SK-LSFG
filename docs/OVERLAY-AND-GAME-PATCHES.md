@@ -33,7 +33,7 @@ panel never flickers between real and generated frames. It starts again when the
 | --- | --- |
 | **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Game patches >, Save and close |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
-| **XML patches** | One row per entry found at this launch, with On / Off / N/A. The bottom line shows the entry's note or why it was skipped |
+| **XML patches** | One row per entry found at this launch, with On / Off / N/A. Below the list: the entry's state at this launch and its note (or why it was skipped) over two lines, and a warning when it conflicts with another entry that is on |
 
 Files written by the menu:
 
@@ -83,12 +83,18 @@ kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuildin
   save/restore of the old counter box is dropped: it repainted the frame on screen while the next was
   generated, and the bar blinked when the scan-out reached the top rows during that time.
 - The status bar is an 80-pixel strip across the top of the 4K frame:
-  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 + | RES 50% | CPU 62°C | GPU 58°C`.
+  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 + | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 4.1 GB`.
   mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`. GPU
   is the SoC sensor (`sceKernelGetSocSensorTemperature(0)`): the GPU is on that chip, and a payload has
-  no GPU-only sensor or GPU load figure. The bar also has room for CPU use (`kern.cp_time`) and used RAM
-  (`hw.physmem` and `vm.stats`), but on firmware 13.60 every `sysctlbyname` call fails, so they are left
-  out. The first sample is logged in `mihawk.txt` (`gk bar metrics:`), with the error codes.
+  no GPU-only sensor or GPU load figure. `sysctlbyname` is refused on the console, so CPU use and RAM
+  follow [PrefBar](https://github.com/X1NONs/PrefBar)'s telemetry (from etaHEN's shellui): CPU use is
+  the average over the eight cores of 100 % minus the time each `SceIdleCpu<n>` idle thread ran
+  (`sceKernelGetCpuUsage`), and RAM is `get_page_table_stats(1, 1, ...)`. These are weak imports: a
+  value whose function is missing is left out. The first sample is logged in `mihawk.txt`
+  (`gk bar metrics:`).
+- In HDR the game's frame holds PQ-encoded BT.2020. The panel and the bar then convert their colours
+  (sRGB, with white at 203 nits, the BT.2408 graphics white) instead of writing them as SDR values,
+  which looked far too bright. mihawk tells the kernels through byte 4 of the UI buffer.
   The counter passes also get the UI buffer, for the menu font.
 
 - The pack's own look stays when `/data/lpz/switches/classic-menu` exists, when its passes do not
@@ -136,7 +142,13 @@ attribute. Supported line types are `bytes`, `bytes8/16/32/64`, `float32/64` and
 with any other type (`mask`, `mask_jump32`, `utf16`, ...) is shown as N/A.
 
 Every entry starts **off**. Switch it on in the menu (XML patches page), then cold reboot and start
-the game. The id is a hash of the entry's name and lines, so an edited entry counts as a new one
+the game.
+
+Entries that must not be on together are found from their notes, in the wording patch authors use:
+"Use this OR *name*, not both" pairs the entry with the one called *name*, and "only one *word*"
+groups every entry whose note says the same (e.g. 60 FPS / 40 FPS, 1080p / 720p, the PS5 Pro
+presets, the Ultrawide patches). When two are on, the menu shows them as `On !` with the name of the
+other one. It warns; it does not stop you. The id is a hash of the entry's name and lines, so an edited entry counts as a new one
 and starts off again.
 
 ### Safety rules

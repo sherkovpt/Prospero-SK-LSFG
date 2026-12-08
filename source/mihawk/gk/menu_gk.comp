@@ -27,6 +27,26 @@ const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.62, 0.30, 1.00), CYAN 
 const vec3 ORANGE = vec3(1.00, 0.50, 0.26), AMBER = vec3(1.00, 0.78, 0.36), INK = vec3(0.95, 0.93, 0.98);
 
 uint byteAt(int off) { return (ui.w[off >> 2] >> ((off & 3) * 8)) & 0xffu; }
+
+// HDR (UI byte 4 = 1, gk_menu.h GK_UI_HDR): the frame holds PQ-encoded BT.2020. Colours here are SDR (sRGB, gamma 2.2),
+// so they are converted with white at 203 nits (BT.2408's graphics white). hdrToSdr is the exact inverse of sdrToHdr,
+// (sign-preserving powers, so colours outside BT.709 survive too), so a pixel that is read and written back unchanged keeps its value.
+const float PQ_M1 = 0.1593017578125, PQ_M2 = 78.84375, PQ_C1 = 0.8359375, PQ_C2 = 18.8515625, PQ_C3 = 18.6875;
+const float SDR_WHITE = 203.0 / 10000.0;
+bool hdrOn() { return byteAt(4) == 1u; }
+vec3 pqEncode(vec3 y) { vec3 m = pow(max(y, 0.0), vec3(PQ_M1)); return pow((PQ_C1 + PQ_C2 * m) / (1.0 + PQ_C3 * m), vec3(PQ_M2)); }
+vec3 pqDecode(vec3 e) { vec3 p = pow(max(e, 0.0), vec3(1.0 / PQ_M2)); return pow(max(p - PQ_C1, 0.0) / (PQ_C2 - PQ_C3 * p), vec3(1.0 / PQ_M1)); }
+vec3 sdrToHdr(vec3 c) {
+	vec3 l = sign(c) * pow(abs(c), vec3(2.2));                // sign-preserving: exact inverse below
+	vec3 w = vec3(dot(vec3(0.627403896, 0.329283038, 0.043313066), l), dot(vec3(0.069097289, 0.919540395, 0.011362316), l), dot(vec3(0.016391439, 0.088013308, 0.895595253), l));   // BT.709 -> BT.2020
+	return pqEncode(w * SDR_WHITE);
+}
+vec3 hdrToSdr(vec3 e) {
+	vec3 w = pqDecode(e) / SDR_WHITE;
+	vec3 l = vec3(dot(vec3(1.660491002, -0.587641139, -0.072849863), w), dot(vec3(-0.124550475, 1.132899897, -0.008349423), w), dot(vec3(-0.018150763, -0.100578898, 1.118729661), w));   // its inverse
+	return sign(l) * pow(abs(l), vec3(1.0 / 2.2));
+}
+vec3 outColour(vec3 c) { return hdrOn() ? sdrToHdr(c) : c; }
 vec3 neon(float x) { return x < 0.5 ? mix(PINK, VIOLET, x * 2.0) : mix(VIOLET, CYAN, x * 2.0 - 1.0); }
 vec3 sunset(float x) { return x < 0.55 ? mix(PINK, ORANGE, x / 0.55) : mix(ORANGE, AMBER, (x - 0.55) / 0.45); }
 float glyph(uint ch, int gx, int gy) {                    // font coverage, 0..1
@@ -48,10 +68,11 @@ void main() {
 	float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - R;   // < 0 inside the rounded panel
 	if (sd > GLOW) return;                                // the game stays untouched
 	vec3 bg = imageLoad(target, p).rgb;
+	if (hdrOn()) bg = hdrToSdr(bg);
 	float xn = clamp(u.x / float(PW), 0.0, 1.0);
 	if (sd > 0.0) {                                       // soft neon glow around the rim
 		float g = exp(-sd / 4.5) * 0.55;
-		imageStore(target, p, vec4(mix(bg, neon(xn), g), 1.0));
+		imageStore(target, p, vec4(outColour(mix(bg, neon(xn), g)), 1.0));
 		return;
 	}
 	// glass: deep violet at the top to night teal at the bottom, faint scanlines, a pink haze low on the right
@@ -123,5 +144,5 @@ void main() {
 			c = mix(c, fg, glyph(ch, gx, gy));
 		}
 	}
-	imageStore(target, p, vec4(c, 1.0));
+	imageStore(target, p, vec4(outColour(c), 1.0));
 }

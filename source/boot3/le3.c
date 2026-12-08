@@ -37,7 +37,7 @@ int main(void) {
   pid_t pid = find_game(); fprintf(f, "pid=%d\n", pid);
   if (pid < 0) { fclose(f); return 1; }
   uint32_t st[10]; kernel_proc_copyout(pid, BASE + 0xE7C6F80, st, sizeof st);
-  fprintf(f, "estado=%u indice=%u va=%#lx phys=%#lx rc_alloc=%#x rc_map=%#x count_entrada=%u\n", st[0], st[1],
+  fprintf(f, "state=%u index=%u va=%#lx phys=%#lx rc_alloc=%#x rc_map=%#x entry_count=%u\n", st[0], st[1],
           *(uint64_t *)&st[2], *(uint64_t *)&st[4], st[6], st[7], st[8]);
   for (int i = 0; i < 4; i++) fprintf(f, "buf[%d]=%#lx\n", i, kernel_proc_getlong(pid, BASE + 0xE3BEE20 + i * 32));
   fprintf(f, "count=%u\n", kernel_proc_getint(pid, BASE + 0xE7BBAC4));
