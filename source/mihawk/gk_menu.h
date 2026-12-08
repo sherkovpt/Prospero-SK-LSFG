@@ -1,0 +1,258 @@
+/* gk in-game menu (GK_MENU) - an overlay menu for the headless LSFG profile, drawn by the 'menu' kernel already in the
+ * private LSFG pack (lsfg/mklsfg.py: a 44x16 text panel in the middle of the 4K frame) and the FPS counter ('overlay'
+ * kernel, top left). Controller: the game's scePadReadState import is pointed at mh_pad (blob.c), which records the
+ * buttons and hands the game an idle pad while the menu is open or the shortcut is held.
+ *
+ *   L1 + R1 + Touchpad (hold 0.4 s)  open / close
+ *   L1 + R1 + Options  (hold 0.4 s)  frame generation on / off
+ *   Up / Down select, Left / Right / Cross change, Circle back / close.
+ *
+ * Pages: Main (frame generation, FPS counter, game patches), Game patches (built-in switches), XML patches (every
+ * entry boot3 found, switched with /data/lpz/switches/xml-<id>). Game patches apply at the next game launch, after a
+ * cold reboot in this one-session build. Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
+ * ui_item, ui_action, apply_live, ui_push and g_menu_open). */
+#pragma once
+#include <sys/stat.h>
+#include "../shared/gk_patches_cfg.h"
+
+#if defined(GK_CLOSE_DRAIN) && defined(LPZ_HEADLESS)
+#error GK_MENU needs mh_pad in the blob (blob.c leaves it out for GK_CLOSE_DRAIN + LPZ_HEADLESS)
+#endif
+
+#define GK_MENU_CFG "/data/lpz/gk-menu.txt"
+#define GK_C_MENU 5   /* COMBOS[]: L1+R1+Touchpad */
+#define GK_C_FG   6   /* COMBOS[]: L1+R1+Options */
+
+/* ---- persistent menu settings ---- */
+static void gk_settings_load(FILE *log) {
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG;
+  FILE *c = fopen(GK_MENU_CFG, "r");
+  if (c) {
+    char l[64]; int v;
+    while (fgets(l, sizeof l, c)) {
+      if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
+      if (cfg_int(l, "fps_counter", &v)) g_set.fps = v != 0;
+    }
+    fclose(c);
+  }
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d (L1+R1+Touchpad opens the menu)\n", g_set.fg, g_set.fps);
+}
+static void gk_settings_save(void) {
+  FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
+  if (!c) return;
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\n", g_set.fg, g_set.fps);
+  fclose(c);
+  rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
+}
+
+/* ---- the XML list boot3 wrote at this launch ---- */
+#define GK_XML_MAX 64
+struct gk_xml { uint32_t id; char state[12], name[96], note[96], why[96]; int on; };
+static struct gk_xml g_xml[GK_XML_MAX];
+static int g_nxml, g_xml_dirty;
+static int gk_flag_on(uint32_t id) {
+  char p[64]; struct stat st; snprintf(p, sizeof p, GK_XML_FLAG "%08x", id);
+  return stat(p, &st) == 0;
+}
+static int gk_flag_set(uint32_t id, int on) {
+  char p[64]; snprintf(p, sizeof p, GK_XML_FLAG "%08x", id);
+  if (!on) return remove(p) == 0 || !gk_flag_on(id);
+  mkdir(GK_XML_SWDIR, 0777);
+  FILE *f = fopen(p, "w"); if (!f) return 0;
+  fclose(f); return 1;
+}
+/* field i of a tab-separated line, cut to fit */
+static void gk_field(const char *l, int i, char *out, size_t cap) {
+  while (i-- > 0) { l = strchr(l, '\t'); if (!l) { out[0] = 0; return; } l++; }
+  size_t n = 0;
+  while (l[n] && l[n] != '\t' && l[n] != '\n' && l[n] != '\r') n++;
+  if (n >= cap) n = cap - 1;
+  memcpy(out, l, n); out[n] = 0;
+}
+static void gk_xml_load(FILE *log) {
+  g_nxml = 0;
+  FILE *f = fopen(GK_XML_LIST, "r");
+  if (!f) { if (log) fprintf(log, "gk menu: no %s (boot3 found no XML patches)\n", GK_XML_LIST); return; }
+  char l[1024];
+  while (g_nxml < GK_XML_MAX && fgets(l, sizeof l, f)) {
+    if (l[0] == '#' || l[0] == '\n') continue;
+    struct gk_xml *x = &g_xml[g_nxml];
+    char id[12]; gk_field(l, 0, id, sizeof id);
+    char *e = NULL; unsigned long v = strtoul(id, &e, 16);
+    if (!e || e == id) continue;
+    x->id = (uint32_t)v;
+    gk_field(l, 1, x->state, sizeof x->state);
+    gk_field(l, 3, x->name, sizeof x->name);
+    gk_field(l, 4, x->note, sizeof x->note);
+    gk_field(l, 5, x->why, sizeof x->why);
+    x->on = gk_flag_on(x->id);
+    g_nxml++;
+  }
+  fclose(f);
+  if (log) fprintf(log, "gk menu: %d XML entr%s listed\n", g_nxml, g_nxml == 1 ? "y" : "ies");
+}
+
+/* ---- pages ---- */
+enum { GP_MAIN, GP_PATCHES, GP_XML };
+enum { GM_FG, GM_FPS, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
+#define GK_XML_ROWS 8                       /* rows 3..10 */
+static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
+static int g_xml_top;                       /* first entry shown */
+
+static void gk_trunc(char *d, size_t cap, const char *s, int maxc) {
+  int n = (int)strlen(s);
+  if (n <= maxc) { snprintf(d, cap, "%s", s); return; }
+  snprintf(d, cap, "%.*s..", maxc - 2, s);
+}
+static const char *gk_onoff(int v) { return v ? "On" : "Off"; }
+static void gk_ui_build(void) {
+  memset(g_ui, 0, sizeof g_ui);
+  *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
+  char v[96], d[96];
+  if (g_page == GP_MAIN) {
+    ui_line(0, 5, "  GK LSFG  ·  GTA VI");
+    ui_line(1, 3, "  2x LSFG  ·  " LPZ_VERSION);
+    ui_item(3, g_sel == GM_FG, "Frame generation", gk_onoff(g_set.fg));
+    ui_item(4, g_sel == GM_FPS, "FPS counter", gk_onoff(g_set.fps));
+    snprintf(v, sizeof v, "Game patches  >");
+    ui_action(6, g_sel == GM_PATCHES, v);
+    ui_action(8, g_sel == GM_CLOSE, "Save and close");
+    int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
+    snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non);
+    ui_line(10, 6, d);
+  } else if (g_page == GP_PATCHES) {
+    ui_line(0, 5, "  GK LSFG  >  Game patches");
+    ui_line(1, 3, "  Applied at the next game launch");
+    ui_item(3, g_sel == GQ_MB, "Motion blur off", gk_onoff(g_pcfg.motion_blur_off));
+    ui_item(4, g_sel == GQ_WEATHER, "Weather variation fix", gk_onoff(g_pcfg.weather_fix));
+    ui_item(5, g_sel == GQ_PERF, "Performance graphics", gk_onoff(g_pcfg.perf_graphics));
+    ui_item(6, g_sel == GQ_XMLON, "XML patches", g_pcfg.xml ? "Apply" : "Ignore");
+    snprintf(v, sizeof v, "Your XML patches (%d)  >", g_nxml);
+    ui_action(8, g_sel == GQ_XML, v);
+    ui_action(10, g_sel == GQ_BACK, "<  Back");
+    static const char *const HELP[GQ_N] = {
+      "     Motion blur smears generated frames.",
+      "     Restores the story-mode weather cycle.",
+      "     Lighter shadows: GPU time for LSFG.",
+      "     Off: no XML entry is written at launch.",
+      "     From /data/lpz/patches/*.xml",
+      "",
+    };
+    ui_line(11, 6, HELP[g_sel]);
+  } else {
+    snprintf(v, sizeof v, "  GK LSFG  >  XML patches  (%d)", g_nxml);
+    ui_line(0, 5, v);
+    ui_line(1, 3, g_pcfg.xml ? "  Cross: switch  ·  next launch" : "  XML patches are set to Ignore");
+    if (!g_nxml) {
+      ui_line(3, 0, "   No XML patches found at this launch.");
+      ui_line(5, 6, "     Copy .xml files to /data/lpz/patches/");
+      ui_line(6, 6, "     and restart the game.");
+    }
+    for (int r = 0; r < GK_XML_ROWS && g_xml_top + r < g_nxml; r++) {
+      const struct gk_xml *x = &g_xml[g_xml_top + r];
+      const char *val = !strcmp(x->state, "na") ? "N/A" : x->on ? "On" : "Off";
+      gk_trunc(d, sizeof d, x->name, MH_UI_COLS - 3 - 11);
+      ui_item(3 + r, g_sel == g_xml_top + r, d, val);
+    }
+    if (g_nxml && g_sel < g_nxml) {
+      const struct gk_xml *x = &g_xml[g_sel];
+      const char *st = x->state;
+      if (!strcmp(st, "applied")) snprintf(v, sizeof v, "Applied at this launch");
+      else if (!strcmp(st, "already")) snprintf(v, sizeof v, "Already in place at this launch");
+      else if (!strcmp(st, "skipped") || !strcmp(st, "na")) snprintf(v, sizeof v, "%s: %s", st[0] == 's' ? "Skipped" : "Cannot be used", x->why);
+      else snprintf(v, sizeof v, "%s", x->note[0] ? x->note : "Not applied at this launch");
+      gk_trunc(d, sizeof d, v, MH_UI_COLS - 5);
+      char l2[100]; snprintf(l2, sizeof l2, "  %s", d);
+      ui_line(11, 6, l2);
+      snprintf(v, sizeof v, "  %d / %d", g_sel + 1, g_nxml);
+      ui_line(12, 3, v);
+    }
+  }
+  snprintf(v, sizeof v, "  Quick on/off: %s", COMBOS[g_set.c_fg].name);
+  ui_line(13, 3, v);
+  ui_line(14, 3, g_page ? "  D-pad: select/change  ·  O: back" : "  D-pad: select/change  ·  O: close");
+  ui_line(15, 4, g_msg[0] ? g_msg : "");
+}
+
+static int gk_pcfg_changed(void) { return memcmp(&g_pcfg, &g_pcfg_boot, sizeof g_pcfg) != 0 || g_xml_dirty; }
+static void gk_menu_init(FILE *log) {
+  gk_patch_cfg_load(&g_pcfg); g_pcfg_boot = g_pcfg;
+  gk_xml_load(log);
+}
+
+static void gk_menu_close(FILE *log) {
+  g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
+  gk_settings_save();
+  if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix, g_pcfg.perf_graphics, g_pcfg.xml);
+  if (gk_pcfg_changed()) notify("gk-lzp-lsfg: game patch changes apply after a cold reboot");
+}
+
+/* called every ~10 ms with the raw buttons (before mh_pad's mask) */
+static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
+  uint32_t cm = COMBOS[g_set.c_menu].mask, cf = COMBOS[g_set.c_fg].mask, pressed = b & ~g_prev_b;
+  int changed = 0, live = 0;
+  if ((b & cm) == cm) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; } else g_hold_menu_ms = 0;
+  if ((b & cf) == cf) { if (!g_hold_fg_ms) g_hold_fg_ms = now_ms; } else g_hold_fg_ms = 0;
+  if (!(b & (cm | cf))) g_combo_fired = 0;
+  if (!g_combo_fired && g_hold_menu_ms && now_ms - g_hold_menu_ms >= 400) {
+    g_combo_fired = 1; g_msg[0] = 0;
+    if (g_menu_open) gk_menu_close(log);
+    else { g_menu_open = 1; g_page = GP_MAIN; g_sel = 0; if (log) fprintf(log, "gk menu: opened\n"); }
+    changed = live = 1;
+  } else if (!g_combo_fired && g_hold_fg_ms && now_ms - g_hold_fg_ms >= 400) {
+    g_combo_fired = 1; g_set.fg = !g_set.fg; gk_settings_save();
+    changed = live = 1;
+    notify(g_set.fg ? "gk-lzp-lsfg: frame generation ON" : "gk-lzp-lsfg: frame generation OFF");
+    if (log) fprintf(log, "gk menu: shortcut frame gen %d\n", g_set.fg);
+  } else if (g_menu_open && !(b & (BT_L1 | BT_R1))) {
+    uint32_t nav = pressed;
+    if (b & (BT_UP | BT_DOWN)) {                       /* auto-repeat while held */
+      if (pressed & (BT_UP | BT_DOWN)) g_repeat_ms = now_ms + 350;
+      else if (now_ms >= g_repeat_ms) { nav |= b & (BT_UP | BT_DOWN); g_repeat_ms = now_ms + 120; }
+    }
+    int nit = g_page == GP_MAIN ? GM_N : g_page == GP_PATCHES ? GQ_N : (g_nxml ? g_nxml : 1);
+    if (nav & BT_UP) { g_sel = (g_sel + nit - 1) % nit; changed = 1; }
+    if (nav & BT_DOWN) { g_sel = (g_sel + 1) % nit; changed = 1; }
+    if (g_page == GP_XML) {                            /* keep the selection on screen */
+      if (g_sel < g_xml_top) g_xml_top = g_sel;
+      if (g_sel >= g_xml_top + GK_XML_ROWS) g_xml_top = g_sel - GK_XML_ROWS + 1;
+    }
+    int d = (pressed & BT_RIGHT) ? 1 : (pressed & BT_LEFT) ? -1 : (pressed & BT_CROSS) ? 1 : 0;
+    if (d) {
+      changed = 1; g_msg[0] = 0;
+      if (g_page == GP_MAIN) switch (g_sel) {
+        case GM_FG: g_set.fg = !g_set.fg; live = 1; break;
+        case GM_FPS: g_set.fps = !g_set.fps; break;
+        case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
+        case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;
+      } else if (g_page == GP_PATCHES) switch (g_sel) {
+        case GQ_MB: g_pcfg.motion_blur_off = !g_pcfg.motion_blur_off; break;
+        case GQ_WEATHER: g_pcfg.weather_fix = !g_pcfg.weather_fix; break;
+        case GQ_PERF: g_pcfg.perf_graphics = !g_pcfg.perf_graphics; break;
+        case GQ_XMLON: g_pcfg.xml = !g_pcfg.xml; break;
+        case GQ_XML: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_XML; g_sel = 0; g_xml_top = 0; } break;
+        case GQ_BACK: if (pressed & (BT_CROSS | BT_LEFT)) { g_page = GP_MAIN; g_sel = GM_PATCHES; } break;
+      } else if (g_nxml && g_sel < g_nxml) {
+        struct gk_xml *x = &g_xml[g_sel];
+        if (!strcmp(x->state, "na")) snprintf(g_msg, sizeof g_msg, "  This entry cannot be used here");
+        else if (gk_flag_set(x->id, !x->on)) {
+          x->on = !x->on; g_xml_dirty = 1;
+          if (log) fprintf(log, "gk menu: xml %08x \"%s\" -> %s\n", x->id, x->name, x->on ? "on" : "off");
+        } else snprintf(g_msg, sizeof g_msg, "  Could not write the switch file");
+      }
+      if (g_page != GP_MAIN && gk_pcfg_changed() && !g_msg[0])
+        snprintf(g_msg, sizeof g_msg, "  Applies at the next launch (cold reboot)");
+    }
+    if (pressed & BT_CIRCLE) {
+      if (g_page == GP_XML) { g_page = GP_PATCHES; g_sel = GQ_XML; changed = 1; }
+      else if (g_page == GP_PATCHES) { g_page = GP_MAIN; g_sel = GM_PATCHES; changed = 1; }
+      else { gk_menu_close(log); changed = live = 1; }
+    }
+  }
+  g_prev_b = b;
+  if (live) apply_live(pid);
+  if (changed) ui_push(pid);
+}

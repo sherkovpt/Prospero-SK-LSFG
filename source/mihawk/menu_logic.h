@@ -194,7 +194,13 @@ enum { AV_MODO, AV_FLUXO, AV_RES, AV_GFX, AV_SHARP, AV_FILA, AV_CMENU, AV_CFG, A
 static int g_menu_open, g_sel, g_page;
 static char g_msg[64];
 
+#ifdef GK_MENU
+static void gk_ui_build(void);   /* gk_menu.h: the gk overlay menu replaces the LPZ pages */
+#endif
 static void ui_build(void) {
+#ifdef GK_MENU
+  gk_ui_build(); return;
+#endif
   memset(g_ui, 0, sizeof g_ui);
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   char v[64];

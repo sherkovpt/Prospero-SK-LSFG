@@ -156,6 +156,12 @@ static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   kernel_mprotect(pid, pg, n, old);
   return rc;
 }
+#ifdef GK_MENU
+#if !defined(LPZ_HEADLESS) || !defined(GK_LSFG_ONLY)
+#error GK_MENU is the overlay menu of the headless LSFG-only profile
+#endif
+#include "gk_menu.h"
+#endif
 
 #if !defined(LPZ_HEADLESS) || defined(LPZ_TIMING_ONLY)
 /* boot3 changes the code before the game's heap exists.  The matching live
@@ -945,6 +951,10 @@ int main(void) {
   #endif
   g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo;
   #endif
+#ifdef GK_MENU
+  gk_settings_load(f);   /* frame gen on/off, FPS counter; the menu shortcuts */
+  gk_menu_init(f);       /* game patch switches and boot3's XML list */
+#endif
   if (!access(MODE_GUARD, F_OK)) {                     /* a ultima montagem de modo nao chegou aos 15 s: caiu */
     FILE *gm = fopen(MODE_GUARD, "r"); int bad = -1; if (gm) { if (fscanf(gm, "%d", &bad) != 1) bad = -1; fclose(gm); }
     remove(MODE_GUARD);
@@ -1155,7 +1165,7 @@ int main(void) {
 #endif
   /* In the headless build there is no menu or shortcut, so leave the game's
    * pad-read import untouched. */
-  #ifndef LPZ_HEADLESS
+  #if !defined(LPZ_HEADLESS) || defined(GK_MENU)
   /* gancho do controle: troca o ponteiro do scePadReadState na GOT do jogo */
   uint64_t pad_orig = kernel_proc_getlong(pid, MH_PAD_GOT), pad_mine = MH_BLOB_ADDR + BLOB_PAD_OFF;
   int pad_rc = -1;
@@ -1164,6 +1174,9 @@ int main(void) {
     pad_rc = write_code(pid, MH_PAD_GOT, &pad_mine, 8);
   }
   fprintf(f, "controle: scePadReadState=%#lx gancho rc=%d\n", pad_orig, pad_rc);
+  #ifdef GK_MENU
+  if (pad_rc) notify("gk-lzp-lsfg: controller hook failed; in-game menu unavailable");
+  #endif
   #endif
 #define RD() kernel_proc_copyout(pid, MH_STATE_ADDR, &s, sizeof s)
 #define SETI(field, val) do { int32_t _v = (val); kernel_proc_copyin(pid, &_v, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, field), 4); } while (0)
@@ -1295,6 +1308,14 @@ int main(void) {
         uint32_t b = 0; kernel_proc_copyout(pid, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, pad_buttons), &b, 4);
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
         menu_tick(pid, b, (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, f);
+        #elif defined(GK_MENU)
+        if (pad_rc == 0) {
+          uint32_t b = 0;
+          if (!kernel_proc_copyout(pid, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, pad_buttons), &b, 4)) {
+            struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+            gk_menu_tick(pid, b, (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, f);
+          }
+        }
         #endif
         if (s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && (q & 1) == 0) gpu_time_sample(pid, &s);
       }
@@ -1433,7 +1454,7 @@ int main(void) {
       if (s.stage < 0) break;
     }
   }
-  #ifndef LPZ_HEADLESS
+  #if !defined(LPZ_HEADLESS) || defined(GK_MENU)
   if (pad_rc == 0) { int r2 = write_code(pid, MH_PAD_GOT, &pad_orig, 8); fprintf(f, "controle devolvido rc=%d\n", r2); }
   #endif
   SETI(req_stop, 1);

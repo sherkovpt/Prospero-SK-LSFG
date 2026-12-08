@@ -12,6 +12,16 @@ get `gk-lzp-lsfg.elf` and `gk-lzp-lsfg-dll-converter-v0.9.zip`. The converter
 creates a private `lossless.pack` from **your own** installed Lossless Scaling
 DLL. Neither the DLL nor its shaders are distributed here.
 
+## v0.10 (trial): in-game overlay menu and XML game patches
+
+`build_v0.10.sh` builds the v0.9 profile plus an **in-game overlay menu** (hold **L1 + R1 + Touchpad**).
+The menu has the FPS counter, frame generation on/off, switches for the built-in game patches, and
+your own **PS Patch System XML patches**. They are read from `/data/lpz/patches/*.xml` and from the PS
+Patch System's `xml_prospero/PPSA38500.xml`, and boot3 applies them at launch, so the PS Patch System
+is not needed. This design follows [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). The pack from the
+v0.9 converter works unchanged. v0.10 has not been tested on a console yet; see
+[docs/OVERLAY-AND-GAME-PATCHES.md](docs/OVERLAY-AND-GAME-PATCHES.md).
+
 ## PS5 Payload Manager source
 
 In Payload Manager, open **Settings → Manage Sources → Add Source** and enter:

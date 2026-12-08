@@ -35,6 +35,9 @@
 #endif
 #endif
 #include "../shared/app_info.h"
+#if defined(GK_GAME_PATCHES) && (!defined(LPZ_HEADLESS) || !defined(LPZ_PERF_EXTRAS))
+#error GK_GAME_PATCHES switches the headless LPZ_PERF_EXTRAS patch set
+#endif
 #if defined(GK_HDR_AUTO) && (!defined(LPZ_HEADLESS) || !defined(LPZ_TIMING_ONLY) || defined(LPZ_NO_120))
 #error GK_HDR_AUTO requires the tested headless 120 Hz timing profile
 #endif
@@ -471,6 +474,10 @@ rollback:
   fprintf(g_log, "%s: write failed; group rollback attempted\n", name);
   return 0;
 }
+#ifdef GK_GAME_PATCHES
+#include "user_patches.h"
+static struct gk_patch_cfg g_pcfg;
+#endif
 int main(void) {
   mkdir("/data/lpz", 0777);
   rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
@@ -510,6 +517,13 @@ int main(void) {
           g_fps.refresh_hz, g_fps.output_res, g_fps.low_shadows, g_fps.low_reflections,
           g_fps.low_volumetric, g_fps.low_bvh, g_fps.motion_blur, g_fps.close_fix);
   #endif
+#ifdef GK_GAME_PATCHES
+  /* read switches and XML files now: the game is not stopped yet, so the file system cannot delay it */
+  gk_patch_cfg_load(&g_pcfg);
+  fprintf(g_log, "game patches: motion_blur_off=%d weather_fix=%d perf_graphics=%d xml_patches=%d\n",
+          g_pcfg.motion_blur_off, g_pcfg.weather_fix, g_pcfg.perf_graphics, g_pcfg.xml);
+  up_load();
+#endif
   if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }
 #ifndef WAIT_FOREVER
   notify("LPZ Framegen: ready. Start GTA VI");
@@ -535,7 +549,18 @@ int main(void) {
     r = try_patch(pid);
     if (r == 1) {
       int fixes = 1;
-      #ifdef LPZ_HEADLESS
+      #if defined(GK_GAME_PATCHES)
+      /* the v0.9 set, with the menu's switches (all on by default); close_fix always */
+      if (!apply_fix_group(pid, CLOSE_FIX, 1, "close_fix")) fixes = 0;
+      if (g_pcfg.weather_fix && !apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix")) fixes = 0;
+      if (g_pcfg.motion_blur_off && !apply_fix_group(pid, MB_FIX, 2, "LPZ motion blur off")) fixes = 0;
+      if (g_pcfg.perf_graphics) {
+        if (!apply_fix_group(pid, GFX_FIX, 3, "LPZ Performance graphics")) fixes = 0;
+        if (!apply_fix_group(pid, LOW_REFL_MAP, 1, "low_reflections map")) fixes = 0;
+        if (!apply_fix_group(pid, LOW_BVH, 1, "low_bvh")) fixes = 0;
+      }
+      if (!build_res_fix(50)) fixes = 0;
+      #elif defined(LPZ_HEADLESS)
       if (!apply_fix_group(pid, CLOSE_FIX, 1, "close_fix")) fixes = 0;
       if (!apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix")) fixes = 0;
       if (!apply_fix_group(pid, MB_FIX, 2, "LPZ motion blur off")) fixes = 0;
@@ -597,6 +622,13 @@ int main(void) {
         fprintf(g_log, "optional game patch failed: third-buffer hook disabled rc=%d, pool restored\n", undo);
         r = -11;
       }
+#ifdef GK_GAME_PATCHES
+      /* the player's XML entries last, still stopped, only on top of a fully applied built-in set */
+      if (r == 1) {
+        if (g_pcfg.xml) up_apply(pid, &g_pcfg);
+        else up_mark_unapplied("XML patches are switched off in the menu");
+      }
+#endif
     }
     if (kill(pid, SIGCONT)) fprintf(g_log, "warning: SIGCONT failed (game may have exited)\n");
     #ifndef LPZ_NO_120
@@ -627,6 +659,10 @@ int main(void) {
     usleep(1000);
   }
   fprintf(g_log, "resultado=%d tentativas=%d (sem congelar, esperando o eboot: %d)\n", r, tries, idle);
+#ifdef GK_GAME_PATCHES
+  up_mark_unapplied("this payload's own patches were not applied (see boot3.txt)");
+  up_write_list();
+#endif
   fclose(g_log);
 #ifndef GK_BOOT3_NO_FINAL_NOTIFY
   notify(r == 1 ? "LPZ Framegen: third buffer + 128 MB pool ready" : "LPZ Framegen: not applied, see heap.txt");

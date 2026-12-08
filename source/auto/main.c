@@ -138,7 +138,9 @@ int main(void) {
   }
   notify("LPZ Framegen " LPZ_VERSION ": merged payload waiting for GTA VI");
   #else
-#ifdef GK_LSFG_ONLY
+#if defined(GK_LSFG_ONLY) && defined(GK_MENU)
+  notify("gk-lzp-lsfg " LPZ_VERSION ": waiting for GTA VI (menu: hold L1+R1+Touchpad)");
+#elif defined(GK_LSFG_ONLY)
   notify("gk-lzp-lsfg v0.8: waiting for GTA VI");
 #else
   notify("LPZ Framegen " LPZ_VERSION ": LPZ-only payload waiting for GTA VI");
