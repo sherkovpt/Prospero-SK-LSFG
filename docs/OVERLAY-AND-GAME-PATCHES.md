@@ -82,17 +82,14 @@ kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuildin
 - The bar is opaque and is drawn over the whole strip in every frame, real and generated. The pack's
   save/restore of the old counter box is dropped: it repainted the frame on screen while the next was
   generated, and the bar blinked when the scan-out reached the top rows during that time.
-- The status bar is a 80-pixel strip across the top of the 4K frame:
-  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 9.8 GB`.
-  mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`, and
-  CPU use from FreeBSD's `kern.cp_time` (all cores). GPU is the SoC sensor
-  (`sceKernelGetSocSensorTemperature(0)`): the GPU is on that chip, and a payload has no GPU-only
-  sensor or GPU load figure. RAM is `hw.physmem` minus the free pages in `vm.stats`. A metric whose
-  call fails is left out, and the first sample is logged in `mihawk.txt` (`gk bar metrics:`).
-  The pack saves and restores only a 273×112 box around its old counter, which the generator needs
-  clean in the previous frame. So mihawk adds a 3840×48 image (about 2 MB more GPU memory) and points
-  the counter's save and restore passes at that strip. The counter passes also get the UI buffer for
-  the menu font.
+- The status bar is an 80-pixel strip across the top of the 4K frame:
+  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 + | RES 50% | CPU 62°C | GPU 58°C`.
+  mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`. GPU
+  is the SoC sensor (`sceKernelGetSocSensorTemperature(0)`): the GPU is on that chip, and a payload has
+  no GPU-only sensor or GPU load figure. The bar also has room for CPU use (`kern.cp_time`) and used RAM
+  (`hw.physmem` and `vm.stats`), but on firmware 13.60 every `sysctlbyname` call fails, so they are left
+  out. The first sample is logged in `mihawk.txt` (`gk bar metrics:`), with the error codes.
+  The counter passes also get the UI buffer, for the menu font.
 
 - The pack's own look stays when `/data/lpz/switches/classic-menu` exists, when its passes do not
   match the layout of the v0.9 converter, or when the code does not fit. The `LSFG pack:` line in

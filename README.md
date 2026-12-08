@@ -1,26 +1,59 @@
-# Prospero FG
+<p align="center">
+  <img src="assets/banner.png" alt="Prospero FG: 2x LSFG frame generation for GTA VI on PS5" width="100%">
+</p>
 
-**2× LSFG frame generation for GTA VI on a jailbroken base PS5, with an in-game menu, a status bar and
-PS Patch System XML game patches.** The 4K output stays the same: one generated frame is shown
-between every two real frames.
+<p align="center">
+  <a href="https://github.com/sherkovpt/prospero-fg/releases/latest"><img src="https://img.shields.io/github/v/release/sherkovpt/prospero-fg?style=for-the-badge&color=ff3d99&label=release" alt="Latest release"></a>
+  <a href="https://github.com/sherkovpt/prospero-fg/releases"><img src="https://img.shields.io/github/downloads/sherkovpt/prospero-fg/total?style=for-the-badge&color=b373ff" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/sherkovpt/prospero-fg?style=for-the-badge&color=2ed9ff" alt="License: GPL-3.0"></a>
+  <br>
+  <img src="https://img.shields.io/badge/platform-PS5%20base-1a1033?style=for-the-badge" alt="Platform: base PS5">
+  <img src="https://img.shields.io/badge/firmware-13.60-1a1033?style=for-the-badge" alt="Firmware 13.60">
+  <img src="https://img.shields.io/badge/GTA%20VI-PPSA38500%2001.002.001-1a1033?style=for-the-badge" alt="GTA VI PPSA38500 01.002.001">
+  <img src="https://img.shields.io/badge/output-4K%20%C2%B7%20120%20Hz%20%C2%B7%20VRR-1a1033?style=for-the-badge" alt="4K, 120 Hz, VRR">
+</p>
 
-Prospero FG started as a fork of [gk-lzp-lsfg](https://github.com/gangouskhan/gk-lzp-lsfg) v0.9, itself
-built on [LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen). It keeps their tested generator path
-and adds:
+<p align="center">
+  <b>2× LSFG frame generation for GTA VI on a jailbroken base PS5</b><br>
+  with an in-game menu, a live status bar and PS Patch System XML game patches.
+</p>
 
-- **an in-game menu**: hold **L1 + R1 + Touchpad**. You can turn frame generation on and off, pick
-  the frame rate (30 / 60, 40 / 80 or 50 / 100), set the FPS lock and show the status bar. Changes are
-  saved at once.
-- **a status bar** across the top of the screen:
-  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 + | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 9.8 GB`.
-- **game patches**: the built-in ones (motion blur, weather fix, …) and your own
-  **PS Patch System XML** files. They are read from `/data/lpz/patches/*.xml` and from the PS Patch
-  System's `xml_prospero/PPSA38500.xml`, and applied at launch, so the PS Patch System itself is not
-  needed. This follows [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg).
+<p align="center">
+  <a href="https://github.com/sherkovpt/prospero-fg/releases/latest"><b>Download</b></a> ·
+  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#make-your-losslesspack"><b>Make your pack</b></a> ·
+  <a href="docs/OVERLAY-AND-GAME-PATCHES.md"><b>Menu reference</b></a>
+</p>
 
-Version 0.1.0 has been tested on a base PS5 with the setup below: the menu, frame rates, FPS lock,
-status bar, saved settings and game patches. The v0.9 base's own test results are in
-[DRS40-TEST-RESULTS.md](DRS40-TEST-RESULTS.md).
+---
+
+## What's new
+
+### v0.1.1 · 8 December 2026
+
+- **Frame generation starts sooner after you load into the game.** It used to wait for the game's
+  depth texture as well as its motion vectors, which could add about 45 seconds. Prospero FG never
+  uses the depth texture, so now it only waits for the motion vectors and a steady display.
+- `mihawk.txt` now shows how many seconds the start-up wait took, and why the CPU use and RAM
+  readings fail on the console.
+
+### v0.1.0 · 8 December 2026
+
+- First stable release: in-game menu, frame rates 30 / 60, 40 / 80 and 50 / 100, FPS lock, status bar,
+  settings saved at once, and PS Patch System XML patches.
+
+All versions: [releases page](https://github.com/sherkovpt/prospero-fg/releases).
+
+## Features
+
+| | |
+| --- | --- |
+| 🎞️ **Frame generation** | One LSFG frame between every two real frames, at a fixed 4K output. The game's render scale moves between 40 % and 50 % to hold the frame rate. |
+| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar and switch game patches. Changes are saved at once. |
+| ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
+| 📊 **Status bar** | A thin strip across the top: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
+| 🧩 **Game patches** | The built-in ones (weather fix, motion blur, graphics) and your own **PS Patch System XML** files, applied at launch. The PS Patch System itself is not needed. |
+| 🌈 **HDR and SDR** | The display format is picked from the game's buffers, for PS5 HDR Off or Always On. |
 
 ## What you need
 
@@ -31,8 +64,9 @@ status bar, saved settings and game patches. The v0.9 base's own test results ar
 | Display | 4K output, 120 Hz and VRR |
 | Generator | Your own private `lossless.pack`, built from a `Lossless.dll` you own (Lossless Scaling 3.2.2 or newer) |
 
-Neither the Lossless Scaling DLL nor its shaders are distributed here. You make the pack yourself from
-your own DLL, with the converter below.
+> [!IMPORTANT]
+> Neither the Lossless Scaling DLL nor its shaders are distributed here. You make the pack yourself
+> from your own DLL, with the converter below, and you keep it private.
 
 ## Make your lossless.pack
 
@@ -41,36 +75,27 @@ your own DLL, with the converter below.
    `C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling\Lossless.dll`; on Linux,
    `~/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll`. Do not pick `lsfg-vk.dll`.
 2. Download `prospero-fg-dll-converter.zip` from the
-   [releases page](https://github.com/sherkovpt/prospero-fg/releases), or build it yourself (see
-   [Build](#build)). **Extract** it; Python 3 is required.
+   [latest release](https://github.com/sherkovpt/prospero-fg/releases/latest), or build it yourself
+   (see [Build](#build)). **Extract** it; Python 3 is required.
 3. On Windows, double-click `start-builder.bat`. On Linux or macOS, run `sh start-builder.sh` in the
    extracted folder. A page opens in your browser.
 4. Select or drop your `Lossless.dll`, wait for **Done**, then click **Download lossless.pack**. The
    DLL is processed in your browser and is not uploaded anywhere. The page loads Pyodide from
    jsDelivr, so it needs internet access.
 5. With GTA VI closed, copy `lossless.pack` to **`/data/lpz/lossless.pack`** on the PS5 with Web File
-   Manager or FTP. Keep the pack private: do not upload or share it.
+   Manager or FTP.
 
 A pack made by the gk-lzp-lsfg v0.9 converter works too: the format is the same (no-Guard, ABI 2).
-Do not use upstream LPZ Framegen's builder: it makes its Guard pack, not the one Prospero FG needs. If the pack is
-missing or invalid, the payload stops before patching the game.
+Do not use upstream LPZ Framegen's builder: it makes its Guard pack, not the one Prospero FG needs. If
+the pack is missing or invalid, the payload stops before patching the game.
 
-## PS5 Payload Manager source
-
-In Payload Manager, open **Settings → Manage Sources → Add Source** and enter:
-
-`https://raw.githubusercontent.com/sherkovpt/prospero-fg/main/payloads.json`
-
-The catalog lists the latest stable `prospero-fg.elf` with its SHA-256, so Payload Manager can install
-and update it. It supplies only the ELF: make your `lossless.pack` as above. Adding the source does not
-turn on autoload.
-
-## Run it
+## Quick start
 
 1. Cold boot with GTA VI closed. Do not load the FPS Unlocker, the PS Patch System or another
    frame-generation payload: they patch the same code.
 2. Set PS5 **120 Hz Output** and **VRR** to Automatic, and keep the output at 4K.
-3. Load `prospero-fg.elf`, then start GTA VI and load Story Mode.
+3. Load `prospero-fg.elf`, then start GTA VI and load Story Mode. Frame generation starts once
+   gameplay is on screen.
 4. Open the menu with **L1 + R1 + Touchpad**. The frame rate and game patches apply at the next
    launch; the rest applies at once.
 5. After closing the game, cold reboot before playing again (one game session per boot).
@@ -78,6 +103,18 @@ turn on autoload.
 Logs are written to `/data/lpz/auto.txt`, `boot3.txt` and `mihawk.txt`. The menu and patch settings
 are stored in `/data/lpz/gk-menu.txt` and `/data/lpz/gk-patches.txt`. The full menu reference is in
 [docs/OVERLAY-AND-GAME-PATCHES.md](docs/OVERLAY-AND-GAME-PATCHES.md).
+
+### PS5 Payload Manager
+
+In Payload Manager, open **Settings → Manage Sources → Add Source** and enter:
+
+```text
+https://raw.githubusercontent.com/sherkovpt/prospero-fg/main/payloads.json
+```
+
+The catalog lists the latest stable `prospero-fg.elf` with its SHA-256, so Payload Manager can install
+and update it. It supplies only the ELF: make your `lossless.pack` as above. Adding the source does not
+turn on autoload.
 
 ## Build
 
@@ -87,15 +124,14 @@ Build with the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and LLV
 PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk LLVM_BIN=/path/to/llvm/bin bash build_prospero.sh
 ```
 
-This writes `install/payload/prospero-fg.elf`.
+This writes `install/payload/prospero-fg.elf`. The ELF contains no Lossless Scaling shader.
 
-`python3 tools/package_pack_builder.py` builds the converter ZIP in `install/release/`. It takes the
-LPZ Framegen builder from this repository's history (checked by SHA-256) and changes it to make the
-no-Guard pack. The ZIP holds no DLL and no shader.
-
-The menu and status bar shaders are in
-`source/mihawk/gk/`. `source/mihawk/gk/compile.sh` rebuilds them (glslang and Mesa RADV), and
-`tools/mk_gk_kernels.py` regenerates `gk_kernels.h`. The ELF contains no Lossless Scaling shader.
+- `python3 tools/package_pack_builder.py` builds the converter ZIP in `install/release/`. It takes the
+  LPZ Framegen builder from this repository's history (checked by SHA-256) and changes it to make the
+  no-Guard pack. The ZIP holds no DLL and no shader.
+- The menu and status bar shaders are in `source/mihawk/gk/`. `source/mihawk/gk/compile.sh` rebuilds
+  them (glslang and Mesa RADV), and `tools/mk_gk_kernels.py` regenerates `gk_kernels.h`.
+- `tools/make_banner.py` draws the banner above (numpy and Pillow).
 
 ## Credits and license
 
@@ -110,4 +146,5 @@ The menu and status bar shaders are in
   locations for timing, graphics, 120 Hz, weather and close fixes.
 - [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) inspired the overlay menu and XML patch support.
 
-Licensed under the [GNU GPL v3 or later](LICENSE), as the projects it derives from.
+Licensed under the [GNU GPL v3 or later](LICENSE), as the projects it derives from. Prospero FG is a
+fan project and is not affiliated with Sony, Rockstar Games or THS.
