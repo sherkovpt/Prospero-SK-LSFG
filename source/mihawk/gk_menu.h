@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/sysctl.h>
+#include <errno.h>
 #include "../shared/gk_patches_cfg.h"
 int sceKernelGetCpuTemperature(int *);
 int sceKernelGetSocSensorTemperature(int, int *);
@@ -174,7 +175,7 @@ static void gk_sys_sample(struct gk_sys *m) {
   int rc_s = sceKernelGetSocSensorTemperature(0, &t);
   if (!rc_s && t > 0 && t < 125) m->soc_t = t;
   long cp[5] = {0}; size_t n = sizeof cp;
-  int rc_cp = sysctlbyname("kern.cp_time", cp, &n, NULL, 0);
+  int rc_cp = sysctlbyname("kern.cp_time", cp, &n, NULL, 0), err_cp = rc_cp ? errno : 0;
   if (!rc_cp && n == sizeof cp) {
     long busy = 0, all = 0;
     for (int i = 0; i < 5; i++) { long d = cp[i] - g_cp_last[i]; all += d; if (i != 4) busy += d; }
@@ -187,6 +188,12 @@ static void gk_sys_sample(struct gk_sys *m) {
   if (ok_p && ok_f && ok_s && pg && phys > fr * pg) m->ram_mb10 = (int)((phys - fr * pg) * 10 / (1024UL * 1024 * 1024));
   if (!g_sys_logged && g_sys_log) {
     g_sys_logged = 1;
+    /* diagnosis: every sysctlbyname failed in the first test; try the numeric hw.physmem and keep the errors */
+    int mib[2] = {6 /* CTL_HW */, 5 /* HW_PHYSMEM */}; unsigned long pm = 0; size_t pn = sizeof pm;
+    int rc_pm = sysctl(mib, 2, &pm, &pn, NULL, 0), err_pm = rc_pm ? errno : 0;
+    int nm[24]; size_t nn = 24; int rc_nm = sysctlnametomib("kern.cp_time", nm, &nn), err_nm = rc_nm ? errno : 0;
+    fprintf(g_sys_log, "gk bar metrics: cp_time errno=%d; hw.physmem by number rc=%d errno=%d value=%lu; "
+            "nametomib(kern.cp_time) rc=%d errno=%d len=%zu\n", err_cp, rc_pm, err_pm, pm, rc_nm, err_nm, nn);
     int ok; char sens[96]; int k = 0;
     for (int i = 0; i < 6 && k < (int)sizeof sens - 12; i++) {
       int st = 0, r = sceKernelGetSocSensorTemperature(i, &st);

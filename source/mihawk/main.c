@@ -784,14 +784,25 @@ static int display_id_equal(const struct display_id *a, const struct display_id 
          a->memory_type == b->memory_type && a->registered_fmt == b->registered_fmt &&
          a->fmt == b->fmt;
 }
+/* Gameplay test. LPZ's loading-screen criterion counts references to the game's motion-vector and depth textures.
+ * The LSFG-only build never reads either texture (the pack is refused when it needs them), and the depth pick can stay
+ * on a rarely used candidate for several scans after gameplay has begun (about 45 s in one test). There the vectors
+ * alone decide; the display must still hold steady for 8 s. */
+static int gameplay_ready(void) {
+#ifdef GK_LSFG_ONLY
+  return g_ext_addr[0] && g_ext_cnt[0] >= 30;
+#else
+  return ext_ready();
+#endif
+}
 static int wait_gameplay_display(pid_t pid, FILE *f) {
-  time_t deadline = time(NULL) + 300;
+  time_t t0 = time(NULL), deadline = t0 + 300;
   notify("gk-lpz: waiting for gameplay frames and display mode");
   while (time(NULL) < deadline && find_game() == pid) {
     /* These reference counts are LPZ's existing loading-screen criterion. A
      * fixed delay alone can expire during the game's HDR splash transitions. */
-    if (!ext_scan(pid, f) || !ext_ready()) {
-      fprintf(f, "gameplay wait: vectors=%u depth=%u; waiting\n", g_ext_cnt[0], g_ext_cnt[1]);
+    if (!ext_scan(pid, f) || !gameplay_ready()) {
+      fprintf(f, "gameplay wait (+%lds): vectors=%u depth=%u; waiting\n", (long)(time(NULL) - t0), g_ext_cnt[0], g_ext_cnt[1]);
       sleep(5); continue;
     }
     struct display_id first = {0}, now = {0};
@@ -802,13 +813,13 @@ static int wait_gameplay_display(pid_t pid, FILE *f) {
       else if (!display_id_equal(&first, &now)) { stable = 0; break; }
       usleep(250000);
     }
-    if (stable && ext_scan(pid, f) && ext_ready() &&
+    if (stable && ext_scan(pid, f) && gameplay_ready() &&
         display_id_read(pid, &now) && display_id_equal(&first, &now)) {
-      fprintf(f, "gameplay display settled: fmt=%u memory_type=%u registrations=%u vectors=%u depth=%u\n",
-              now.fmt, now.memory_type, now.registrations, g_ext_cnt[0], g_ext_cnt[1]);
+      fprintf(f, "gameplay display settled (+%lds): fmt=%u memory_type=%u registrations=%u vectors=%u depth=%u\n",
+              (long)(time(NULL) - t0), now.fmt, now.memory_type, now.registrations, g_ext_cnt[0], g_ext_cnt[1]);
       return 1;
     }
-    fprintf(f, "gameplay display changed or vectors not ready; retrying\n");
+    fprintf(f, "gameplay display changed or vectors not ready (+%lds); retrying\n", (long)(time(NULL) - t0));
     sleep(2);
   }
   fprintf(f, "gameplay display did not settle within startup window; frame generation left off\n");
