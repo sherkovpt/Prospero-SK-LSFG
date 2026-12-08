@@ -29,6 +29,10 @@
 
 ## What's new
 
+### v0.1.3 · 8 December 2026
+
+- **Notifications now show the Prospero-SK-LSFG icon.**
+
 ### v0.1.2 · 8 December 2026
 
 - **New name: Prospero-SK-LSFG.** The menu and PS5 notifications show the new name, and the payload
