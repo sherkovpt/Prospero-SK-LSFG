@@ -30,9 +30,29 @@ Prospero FG has not yet completed a supervised console test. The v0.9 base it bu
 | Display | 4K output, 120 Hz and VRR |
 | Generator | Your own private `lossless.pack`, built from a `Lossless.dll` you own (Lossless Scaling 3.2.2 or newer) |
 
-Neither the Lossless Scaling DLL nor its shaders are distributed here. Build your pack with the
-gk-lzp-lsfg v0.9 converter (steps in [README-gk-lzp-lsfg.md](README-gk-lzp-lsfg.md#convert-your-dll-into-a-private-pack))
-and copy it to `/data/lpz/lossless.pack`.
+Neither the Lossless Scaling DLL nor its shaders are distributed here. You make the pack yourself from
+your own DLL, with the converter below.
+
+## Make your lossless.pack
+
+1. Install [Lossless Scaling on Steam](https://store.steampowered.com/app/993090/Lossless_Scaling/)
+   and find **`Lossless.dll`** in its folder. On Windows this is usually
+   `C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling\Lossless.dll`; on Linux,
+   `~/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll`. Do not pick `lsfg-vk.dll`.
+2. Download `prospero-fg-dll-converter.zip` from the
+   [releases page](https://github.com/sherkovpt/prospero-fg/releases), or build it yourself (see
+   [Build](#build)). **Extract** it; Python 3 is required.
+3. On Windows, double-click `start-builder.bat`. On Linux or macOS, run `sh start-builder.sh` in the
+   extracted folder. A page opens in your browser.
+4. Select or drop your `Lossless.dll`, wait for **Done**, then click **Download lossless.pack**. The
+   DLL is processed in your browser and is not uploaded anywhere. The page loads Pyodide from
+   jsDelivr, so it needs internet access.
+5. With GTA VI closed, copy `lossless.pack` to **`/data/lpz/lossless.pack`** on the PS5 with Web File
+   Manager or FTP. Keep the pack private: do not upload or share it.
+
+A pack made by the gk-lzp-lsfg v0.9 converter works too: the format is the same (no-Guard, ABI 2).
+Do not use upstream LPZ Framegen's builder: it makes its Guard pack, not the one Prospero FG needs. If the pack is
+missing or invalid, the payload stops before patching the game.
 
 ## Run it
 
@@ -56,7 +76,13 @@ Build with the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk) and LLV
 PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk LLVM_BIN=/path/to/llvm/bin bash build_prospero.sh
 ```
 
-This writes `install/payload/prospero-fg.elf`. The menu and status bar shaders are in
+This writes `install/payload/prospero-fg.elf`.
+
+`python3 tools/package_pack_builder.py` builds the converter ZIP in `install/release/`. It takes the
+LPZ Framegen builder from this repository's history (checked by SHA-256) and changes it to make the
+no-Guard pack. The ZIP holds no DLL and no shader.
+
+The menu and status bar shaders are in
 `source/mihawk/gk/`. `source/mihawk/gk/compile.sh` rebuilds them (glslang and Mesa RADV), and
 `tools/mk_gk_kernels.py` regenerates `gk_kernels.h`. The ELF contains no Lossless Scaling shader.
 
