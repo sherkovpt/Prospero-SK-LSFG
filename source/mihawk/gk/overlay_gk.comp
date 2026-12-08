@@ -16,16 +16,18 @@ layout(push_constant) uniform Params {
 	uint on;
 } pc;
 
-const int W = 3840, BARH = 48;                 // gk_theme.h GK_BAR_H
+const int W = 3840, BARH = 80;                 // gk_theme.h GK_BAR_H
 const int ROWS = 16, COLS = 44;
 const int BAR = 64 + ROWS * COLS + 3 * ROWS;    // state.h GK_UI_BAR: length byte, then text, then colours
 const int TXT = BAR + 1, MAXC = 112, CLR = TXT + MAXC, FONT = 4096;   // state.h GK_BAR_MAX
-const int GW = 16, GH = 32, CW = 14, TY = (BARH - GH) / 2;
+const int GW = 16, GH = 32;                    // the menu font's glyph cells
+const float S = 2.0;                           // drawn 2x: 32 x 64 px glyphs, 28 px per character
+const int CW = 28, TH = 64, TY = (BARH - TH) / 2;
 const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.70, 0.45, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
 
 uint byteAt(int off) { return (ui.w[off >> 2] >> ((off & 3) * 8)) & 0xffu; }
 vec3 colour(uint k) {
-	if (k == 1u) return vec3(0.58, 0.56, 0.66);       // dim: units and separators
+	if (k == 1u) return vec3(0.72, 0.70, 0.80);       // dim: units and separators
 	if (k == 2u) return PINK;
 	if (k == 3u) return CYAN;
 	if (k == 4u) return vec3(1.00, 0.78, 0.36);       // amber
@@ -41,6 +43,12 @@ float glyph(uint ch, int gx, int gy) {
 	if (gi < 0 || gx < 0 || gy < 0 || gx >= GW || gy >= GH) return 0.0;
 	return float(byteAt(FONT + gi * GW * GH + gy * GW + gx)) / 255.0;
 }
+float glyphS(uint ch, vec2 p) {                     // bilinear sample at glyph coordinates p (scaled text)
+	vec2 f = p - 0.5, b = floor(f), t = f - b;
+	int x = int(b.x), y = int(b.y);
+	return mix(mix(glyph(ch, x, y), glyph(ch, x + 1, y), t.x),
+	           mix(glyph(ch, x, y + 1), glyph(ch, x + 1, y + 1), t.x), t.y);
+}
 
 void main() {
 	if (pc.on == 0u || pc.real10 == 0xffffffffu || pc.tela10 == 0xffffffffu) return;   // all three read: RADV then keeps the pack layout (3 user SGPRs)
@@ -55,11 +63,12 @@ void main() {
 	int n = min(int(byteAt(BAR)), MAXC);
 	int x0 = (W - n * CW) / 2, tx = q.x - x0, gy = q.y - TY;
 	if (tx >= 0 && tx < n * CW) {
-		int col = tx / CW, gx = tx % CW + 1;
+		int col = tx / CW;
 		uint ch = byteAt(TXT + col);
-		float sh = glyph(ch, gx - 1, gy - 1);
-		c = mix(c, vec3(0.0), 0.6 * sh);
-		c = mix(c, colour(byteAt(CLR + col)), glyph(ch, gx, gy));
+		vec2 p = vec2(float(tx % CW) + 0.5 + 2.0, float(gy) + 0.5) / S;   // centre the 32 px glyph in the 28 px cell
+		float sh = glyphS(ch, p - vec2(2.0 / S));
+		c = mix(c, vec3(0.0), 0.7 * sh);
+		c = mix(c, colour(byteAt(CLR + col)), clamp(glyphS(ch, p) * 1.15, 0.0, 1.0));
 	}
 	imageStore(target, q, vec4(c, 1.0));
 }

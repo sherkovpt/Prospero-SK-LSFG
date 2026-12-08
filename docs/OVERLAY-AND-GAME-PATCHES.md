@@ -82,7 +82,7 @@ kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuildin
 - The bar is opaque and is drawn over the whole strip in every frame, real and generated. The pack's
   save/restore of the old counter box is dropped: it repainted the frame on screen while the next was
   generated, and the bar blinked when the scan-out reached the top rows during that time.
-- The status bar is a 48-pixel strip across the top of the 4K frame:
+- The status bar is a 80-pixel strip across the top of the 4K frame:
   `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 9.8 GB`.
   mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`, and
   CPU use from FreeBSD's `kern.cp_time` (all cores). GPU is the SoC sensor
