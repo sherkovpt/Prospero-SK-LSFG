@@ -18,12 +18,13 @@ and adds:
   System's `xml_prospero/PPSA38500.xml`, and applied at launch, so the PS Patch System itself is not
   needed. This follows [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg).
 
-Prospero FG has not yet completed a supervised console test. The v0.9 base it builds on has (see
-[DRS40-TEST-RESULTS.md](DRS40-TEST-RESULTS.md)).
+Version 0.1.0 has been tested on a base PS5 with the setup below: the menu, frame rates, FPS lock,
+status bar, saved settings and game patches. The v0.9 base's own test results are in
+[DRS40-TEST-RESULTS.md](DRS40-TEST-RESULTS.md).
 
 ## What you need
 
-| Item | Tested with v0.9 |
+| Item | Tested setup |
 | --- | --- |
 | Console and game | Base PS5, firmware 13.60; GTA VI PPSA38500, version 01.002.001 |
 | Jailbreak | OnionHEN with kstuff 1.15; payloads loaded with Web File Manager or Payload Manager |
@@ -53,6 +54,16 @@ your own DLL, with the converter below.
 A pack made by the gk-lzp-lsfg v0.9 converter works too: the format is the same (no-Guard, ABI 2).
 Do not use upstream LPZ Framegen's builder: it makes its Guard pack, not the one Prospero FG needs. If the pack is
 missing or invalid, the payload stops before patching the game.
+
+## PS5 Payload Manager source
+
+In Payload Manager, open **Settings → Manage Sources → Add Source** and enter:
+
+`https://raw.githubusercontent.com/sherkovpt/prospero-fg/main/payloads.json`
+
+The catalog lists the latest stable `prospero-fg.elf` with its SHA-256, so Payload Manager can install
+and update it. It supplies only the ELF: make your `lossless.pack` as above. Adding the source does not
+turn on autoload.
 
 ## Run it
 

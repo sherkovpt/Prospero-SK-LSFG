@@ -1,6 +1,6 @@
-# In-game overlay menu and game patches (v0.10)
+# In-game overlay menu and game patches
 
-v0.10 is the tested v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
+Prospero FG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
 - an **in-game overlay menu** in a sunset-neon theme and a thin **status bar** across the top of the
   screen (after onionHEN's monitor bar), drawn into the game's frame (see [Theme](#theme));
@@ -58,7 +58,7 @@ launch comes after a cold reboot.
 | Frame rate 50 / 100, lock on | 50 when the GPU keeps up | 100 |
 
 - **Frame rate** is the game's own frame-time target. boot3 writes it into the same two timing
-  instructions as v0.9 (30 is the FPS Unlocker's value, 40 the tested v0.9 value, 50 is untested), and
+  instructions as v0.9 (30 is the FPS Unlocker's value, 40 the tested v0.9 value), and
   mihawk sets the matching live frame time. The dynamic render scale aims at the same target
   (it lowers the scale below 96.25 % of it).
 - **FPS lock** applies at once. While it is on, the flip hook holds each real frame until a full
@@ -172,9 +172,8 @@ payload has placed its code.
 
 ## Known limitations
 
-- Tested on one base PS5 only (menu, XML patches and frame generation). Treat v0.10 as a trial build.
+- Tested on one base PS5 only (firmware 13.60, GTA VI 01.002.001).
 - In HDR the panel and counter colours are written into the PQ-encoded frame unchanged, so they look
   brighter than in SDR. Text stays readable.
 - The menu is drawn by passes that the private pack contains. A pack from a converter that left
   those passes out would show no panel; the v0.9 converter keeps them.
-- The frame-rate target 50 and the FPS lock have not yet been tested on a console.
