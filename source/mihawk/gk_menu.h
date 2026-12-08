@@ -11,7 +11,8 @@
  * switches), XML patches (every entry boot3 found, switched with /data/lpz/switches/xml-<id>). The frame-rate target
  * and the game patches apply at the next game launch, after a cold reboot in this one-session build; the FPS lock
  * applies at once (it holds the game at this session's target, see mh_pace in blob.c).
- * The panel and the counter are drawn by gk/menu_gk.comp and gk/overlay_gk.comp (gk/gk_theme.h). Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
+ * The panel and the status bar (the "FPS counter" setting) are drawn by gk/menu_gk.comp and gk/overlay_gk.comp
+ * (gk/gk_theme.h); gk_bar_update writes the bar's text. Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
  * ui_item, ui_action, apply_live, ui_push and g_menu_open). */
 #pragma once
 #include <sys/stat.h>
@@ -120,8 +121,6 @@ static void gk_pace_push(pid_t pid) {
 
 /* ---- value colours (gk/menu_gk.comp): per row, the column where the value starts and its colour ---- */
 enum { GV_NONE, GV_ON, GV_OFF, GV_NUM, GV_INFO };
-#define GK_UI_VCOL (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS)
-#define GK_UI_VCLR (GK_UI_VCOL + MH_UI_ROWS)
 static void gk_item(int row, int sel, const char *label, const char *value, int colour) {
   ui_item(row, sel, label, value);
   int vv = (int)strlen(value), lab = 3 + (int)strlen(label), col = MH_UI_COLS - 3 - vv - (sel ? 4 : 2);
@@ -136,8 +135,44 @@ static void gk_trunc(char *d, size_t cap, const char *s, int maxc) {
   if (n <= maxc) { snprintf(d, cap, "%s", s); return; }
   snprintf(d, cap, "%.*s..", maxc - 2, s);
 }
+/* ---- status bar (gk/overlay_gk.comp): text built here once a second, coloured per character ---- */
+enum { GB_WHITE, GB_DIM, GB_PINK, GB_CYAN, GB_AMBER, GB_VIOLET, GB_MINT, GB_ROSE };
+static int g_bar_n;
+static void gk_bar_put(const char *s, int colour) {
+  for (; *s && g_bar_n < GK_BAR_MAX; s++, g_bar_n++) {
+    g_ui[GK_UI_BARTXT + g_bar_n] = (uint8_t)*s; g_ui[GK_UI_BARCLR + g_bar_n] = (uint8_t)colour;
+  }
+}
+/* real10 / out10: FPS x10; drs_pct: game render scale (0 = unknown) */
+static void gk_bar_update(pid_t pid, uint32_t real10, uint32_t out10, int drs_pct) {
+  char v[32];
+  const int tgt = gk_session_fps();
+  memset(g_ui + GK_UI_BAR, 0, MH_UI_BYTES - GK_UI_BAR);
+  g_bar_n = 0;
+  int health = real10 * 100 >= (uint32_t)tgt * 960 ? GB_MINT : real10 * 100 >= (uint32_t)tgt * 850 ? GB_AMBER : GB_ROSE;
+  gk_bar_put("GAME ", GB_PINK);
+  snprintf(v, sizeof v, "%u.%u", real10 / 10, real10 % 10); gk_bar_put(v, health); gk_bar_put(" FPS", GB_DIM);
+  gk_bar_put("   |   ", GB_DIM);
+  if (g_set.fg) {
+    gk_bar_put("LSFG ", GB_CYAN);
+    snprintf(v, sizeof v, "%u.%u", out10 / 10, out10 % 10); gk_bar_put(v, GB_WHITE); gk_bar_put(" FPS", GB_DIM);
+  } else { gk_bar_put("LSFG ", GB_CYAN); gk_bar_put("OFF", GB_DIM); }
+  gk_bar_put("   |   ", GB_DIM);
+  gk_bar_put("TARGET ", GB_AMBER);
+  snprintf(v, sizeof v, "%d", tgt); gk_bar_put(v, GB_WHITE);
+  gk_bar_put(g_gk_lock ? " LOCK" : " +", g_gk_lock ? GB_MINT : GB_DIM);
+  if (drs_pct > 0) {
+    gk_bar_put("   |   ", GB_DIM);
+    gk_bar_put("RES ", GB_VIOLET);
+    snprintf(v, sizeof v, "%d%%", drs_pct); gk_bar_put(v, GB_WHITE);
+  }
+  g_ui[GK_UI_BAR] = (uint8_t)g_bar_n;
+  kernel_proc_copyin(pid, g_ui + GK_UI_BAR, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_BAR,
+                     MH_UI_BYTES - GK_UI_BAR);
+}
+
 static void gk_ui_build(void) {
-  memset(g_ui, 0, sizeof g_ui);
+  memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   char v[96], d[96];
   if (g_page == GP_MAIN) {

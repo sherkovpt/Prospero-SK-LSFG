@@ -396,6 +396,13 @@ static void ov_update(pid_t pid, struct mh_state *s) {
     /* mesma ordem da struct: ov_on, ov_real10, ov_tela10 */
     uint32_t v[3] = {on, (uint32_t)((s->calls - g_lc) * 10.0 / dt + 0.5), (uint32_t)((s->calls - g_lc + s->gen_frames - g_lg) * 10.0 / dt + 0.5)};
     kernel_proc_copyin(pid, v, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ov_on), sizeof v);
+#ifdef GK_MENU
+    int drs = 0;
+#ifdef GK_DRS40
+    { float sc; memcpy(&sc, &s->drs_scale_bits, sizeof sc); if (sc > 0.2f && sc <= 1.0f) drs = (int)(sc * 100.0f + 0.5f); }
+#endif
+    if (on) gk_bar_update(pid, v[1], v[2], drs);
+#endif
   }
   g_lc = s->calls; g_lg = s->gen_frames; g_lt = now;
 }

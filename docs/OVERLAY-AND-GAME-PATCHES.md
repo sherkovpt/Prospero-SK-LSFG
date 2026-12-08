@@ -2,8 +2,8 @@
 
 v0.10 is the tested v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
-- an **in-game overlay menu** and **FPS counter** in a sunset-neon theme, drawn into the game's frame
-  (see [Theme](#theme));
+- an **in-game overlay menu** in a sunset-neon theme and a thin **status bar** across the top of the
+  screen (after onionHEN's monitor bar), drawn into the game's frame (see [Theme](#theme));
 - a **frame-rate target** (30, 40 or 50 real FPS) and an **FPS lock** that holds the game at it;
 - **switchable built-in game patches**;
 - the player's own **game patches in the PS Patch System's XML format**, applied by this payload
@@ -70,16 +70,23 @@ launch comes after a cold reboot.
 
 ## Theme
 
-The panel and the counter are drawn by `source/mihawk/gk/menu_gk.comp` and `overlay_gk.comp`.
-They keep the bindings, push constants, group size and screen boxes of the pack's own `menu` and
-`overlay` kernels. At load, mihawk appends their code after the pack's code and points those two
+The panel and the status bar are drawn by `source/mihawk/gk/menu_gk.comp` and `overlay_gk.comp`.
+At load, mihawk appends their code after the pack's code and points the pack's `menu` and `overlay`
 kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
+
+- The panel keeps the bindings and the 1472×1088 box of the pack's menu.
+- The status bar is a 48-pixel strip across the top of the 4K frame:
+  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50%`. mihawk writes the text once a second.
+  The pack saves and restores only a 273×112 box around its old counter, which the generator needs
+  clean in the previous frame. So mihawk adds a 3840×48 image (about 2 MB more GPU memory) and points
+  the counter's save and restore passes at that strip. The counter passes also get the UI buffer for
+  the menu font.
 
 - The pack's own look stays when `/data/lpz/switches/classic-menu` exists, when its passes do not
   match the layout of the v0.9 converter, or when the code does not fit. The `LSFG pack:` line in
   `mihawk.txt` says which look is used.
-- The counter's GAME value is mint at the target, amber a little below it and rose well below it.
-  A short line under GAME means the FPS lock is on.
+- The GAME value is mint at the target, amber a little below it and rose well below it. `LOCK`
+  means the FPS lock is on, `+` that the game may run past the target. RES is the dynamic render scale.
 - To rebuild the shaders: `bash source/mihawk/gk/compile.sh` in WSL or Linux, then
   `python tools/mk_gk_kernels.py`. The script lists the packages it needs.
 

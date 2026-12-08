@@ -1,96 +1,65 @@
 #version 450
-// gk-lzp-lsfg FPS counter, sunset-neon theme to match the menu: a dark glass pill at the top left with a neon rim
-// and a sunset bar on its left edge.
-//   GAME  40.0   real frames per second; mint at the target, amber a little under it, rose well under it
-//   OUT   80.0   frames on screen (real + generated)
-// Drop-in for the pack's 'overlay' kernel (mihawk replaces it at load): binding 0 = 4K display image, the same three
-// push constants, 8x8 groups, and it draws only inside the 273x112 box at (48, 48) that the pack saves and restores.
-// on: 0 hides it; bits 8..15 = the real-FPS target (0 = unknown: white digits), bit 16 = FPS lock on.
+// gk-lzp-lsfg status bar: a thin, dark, translucent strip across the top of the screen with one line of centred text
+// (after the monitor bar of onionHEN), e.g.  GAME 40.1 FPS   |   LSFG 80.2 FPS   |   TARGET 40 LOCK   |   RES 50%
+// mihawk writes the text and a colour per character into the UI buffer once a second (gk_menu.h gk_bar_update).
+// Replaces the pack's 'overlay' kernel (gk/gk_theme.h): binding 0 = 4K display image, binding 1 = the UI buffer (the
+// menu's text and font), the same three push constants, 8x8 groups. gk_theme.h also widens the pack's saved box to the
+// 3840 x 48 strip this draws in.
+// on: 0 hides it; the other two push constants are not used here.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0, rgba8) uniform image2D target;
+layout(std430, binding = 1) readonly buffer UI { uint w[]; } ui;
 layout(push_constant) uniform Params {
 	uint real10;
 	uint tela10;
 	uint on;
 } pc;
 
-const int X0 = 48, Y0 = 48, W = 273, H = 112;
-const float R = 22.0;
-const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.62, 0.30, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
-const vec3 ORANGE = vec3(1.00, 0.50, 0.26), AMBER = vec3(1.00, 0.78, 0.36);
-const vec3 MINT = vec3(0.24, 0.95, 0.72), ROSE = vec3(1.00, 0.36, 0.44);
+const int W = 3840, BARH = 48;                 // gk_theme.h GK_BAR_H
+const int ROWS = 16, COLS = 44;
+const int BAR = 64 + ROWS * COLS + 3 * ROWS;    // state.h GK_UI_BAR: length byte, then text, then colours
+const int TXT = BAR + 1, MAXC = 80, CLR = TXT + MAXC, FONT = 4096;
+const int GW = 16, GH = 32, CW = 14, TY = (BARH - GH) / 2;
+const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.70, 0.45, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
 
-uint glyph(int c) {                                      // 3x5, top row in the high bits
-	switch (c) {
-	case 0: return 0x7B6Fu; case 1: return 0x2C97u; case 2: return 0x73E7u; case 3: return 0x73CFu; case 4: return 0x5BC9u;
-	case 5: return 0x79CFu; case 6: return 0x79EFu; case 7: return 0x7249u; case 8: return 0x7BEFu; case 9: return 0x7BCFu;
-	case 10: return 0x796Fu;  // G
-	case 11: return 0x2BEDu;  // A
-	case 12: return 0x5FEDu;  // M
-	case 13: return 0x79E7u;  // E
-	case 14: return 0x7B6Fu;  // O
-	case 15: return 0x5B6Fu;  // U
-	case 16: return 0x7492u;  // T
-	default: return 0u;
-	}
+uint byteAt(int off) { return (ui.w[off >> 2] >> ((off & 3) * 8)) & 0xffu; }
+vec3 colour(uint k) {
+	if (k == 1u) return vec3(0.58, 0.56, 0.66);       // dim: units and separators
+	if (k == 2u) return PINK;
+	if (k == 3u) return CYAN;
+	if (k == 4u) return vec3(1.00, 0.78, 0.36);       // amber
+	if (k == 5u) return VIOLET;
+	if (k == 6u) return vec3(0.30, 0.95, 0.70);       // mint
+	if (k == 7u) return vec3(1.00, 0.40, 0.46);       // rose
+	return vec3(0.96, 0.95, 0.98);
 }
-// 1 when (x, y) is on a lit block of glyph g drawn at (gx0, gy0) with blocks of s pixels (1 px gap between blocks)
-float lit(uint g, int x, int y, int gx0, int gy0, int s) {
-	int fx = x - gx0, fy = y - gy0;
-	if (fx < 0 || fy < 0 || fx >= 3 * s || fy >= 5 * s) return 0.0;
-	int bx = fx / s, by = fy / s;
-	if (s >= 5 && (fx % s == s - 1 || fy % s == s - 1)) return 0.0;
-	return float((g >> uint(14 - (by * 3 + bx))) & 1u);
-}
-// the value v10 (x10) right-aligned to xr: "123.4", digits of block size s
-float number(uint v10, int x, int y, int xr, int y0, int s) {
-	v10 = min(v10, 9999u);
-	int xd = xr - 3 * s, xdot = xd - 2 * s, x1 = xdot - 4 * s;
-	float a = lit(glyph(int(v10 % 10u)), x, y, xd, y0, s);
-	if (x >= xdot && x < xdot + s - 1 && y >= y0 + 4 * s && y < y0 + 5 * s - 1) a = 1.0;
-	a = max(a, lit(glyph(int((v10 / 10u) % 10u)), x, y, x1, y0, s));
-	if (v10 >= 100u) a = max(a, lit(glyph(int((v10 / 100u) % 10u)), x, y, x1 - 4 * s, y0, s));
-	if (v10 >= 1000u) a = max(a, lit(glyph(int((v10 / 1000u) % 10u)), x, y, x1 - 8 * s, y0, s));
-	return a;
-}
-float label(int l, int x, int y, int x0, int y0, int s) {
-	float a = 0.0;
-	for (int i = 0; i < 4; i++) {
-		int c = l == 0 ? (i == 0 ? 10 : i == 1 ? 11 : i == 2 ? 12 : 13) : (i == 0 ? 14 : i == 1 ? 15 : i == 2 ? 16 : -1);
-		if (c >= 0) a = max(a, lit(glyph(c), x, y, x0 + i * 4 * s, y0, s));
-	}
-	return a;
+float glyph(uint ch, int gx, int gy) {
+	int gi = -1;
+	if (ch >= 32u && ch < 128u) gi = int(ch) - 32;
+	else if (ch >= 160u) gi = int(ch) - 160 + 96;
+	if (gi < 0 || gx < 0 || gy < 0 || gx >= GW || gy >= GH) return 0.0;
+	return float(byteAt(FONT + gi * GW * GH + gy * GW + gx)) / 255.0;
 }
 
 void main() {
-	if (pc.on == 0u) return;
+	if (pc.on == 0u || pc.real10 == 0xffffffffu || pc.tela10 == 0xffffffffu) return;   // all three read: RADV then keeps the pack layout (3 user SGPRs)
 	ivec2 q = ivec2(gl_GlobalInvocationID.xy);
-	if (q.x >= W || q.y >= H) return;
-	ivec2 p = ivec2(X0, Y0) + q;
-	vec2 u = vec2(q) + 0.5, hs = vec2(W, H) * 0.5;
-	vec2 k = abs(u - hs) - (hs - R);
-	float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - R;
-	if (sd > 0.0) return;                                 // rounded corners: the game shows through
-	vec3 bg = imageLoad(target, p).rgb;
-	float xn = u.x / float(W), yn = u.y / float(H);
-	vec3 c = mix(bg, mix(vec3(0.090, 0.040, 0.160), vec3(0.020, 0.070, 0.110), yn), 0.82);
-	if (q.x >= 5 && q.x < 11 && sd < -4.0) c = mix(PINK, ORANGE, yn);            // sunset bar
-	vec3 rim = xn < 0.5 ? mix(PINK, VIOLET, xn * 2.0) : mix(VIOLET, CYAN, xn * 2.0 - 1.0);
-	if (sd > -2.5) c = mix(c, rim, 0.95);
-	uint tgt = (pc.on >> 8) & 0xffu;
-	vec3 gc = vec3(1.0);
-	if (tgt > 0u) {
-		float r = float(pc.real10) / (10.0 * float(tgt));
-		gc = r >= 0.96 ? MINT : r >= 0.85 ? AMBER : ROSE;
+	if (q.x >= W || q.y >= BARH) return;
+	vec3 bg = imageLoad(target, q).rgb;
+	vec3 c = mix(bg, vec3(0.025, 0.015, 0.045), 0.62);
+	if (q.y == BARH - 1) {                            // a faint neon hairline along the bottom edge
+		float x = float(q.x) / float(W);
+		vec3 n = x < 0.5 ? mix(PINK, VIOLET, x * 2.0) : mix(VIOLET, CYAN, x * 2.0 - 1.0);
+		c = mix(c, n, 0.45 * sin(3.14159 * x));
 	}
-	const int S = 6, SL = 4, XR = W - 22, YA = 18, YB = 64;
-	float shA = number(pc.real10, q.x - 2, q.y - 2, XR, YA, S), shB = number(pc.tela10, q.x - 2, q.y - 2, XR, YB, S);
-	c = mix(c, vec3(0.02, 0.0, 0.05), 0.6 * max(shA, shB));
-	c = mix(c, gc, number(pc.real10, q.x, q.y, XR, YA, S));
-	c = mix(c, vec3(1.0), number(pc.tela10, q.x, q.y, XR, YB, S));
-	c = mix(c, PINK, label(0, q.x, q.y, 22, YA + 5 * S - 5 * SL, SL));
-	c = mix(c, CYAN, label(1, q.x, q.y, 22, YB + 5 * S - 5 * SL, SL));
-	if ((pc.on & 0x10000u) != 0u && q.x >= 22 && q.x < 22 + 15 * SL && q.y >= YA + 5 * S + 3 && q.y < YA + 5 * S + 5)
-		c = mix(c, gc, 0.9);                              // FPS lock: a short line under GAME
-	imageStore(target, p, vec4(c, 1.0));
+	int n = min(int(byteAt(BAR)), MAXC);
+	int x0 = (W - n * CW) / 2, tx = q.x - x0, gy = q.y - TY;
+	if (tx >= 0 && tx < n * CW) {
+		int col = tx / CW, gx = tx % CW + 1;
+		uint ch = byteAt(TXT + col);
+		float sh = glyph(ch, gx - 1, gy - 1);
+		c = mix(c, vec3(0.0), 0.6 * sh);
+		c = mix(c, colour(byteAt(CLR + col)), glyph(ch, gx, gy));
+	}
+	imageStore(target, q, vec4(c, 1.0));
 }

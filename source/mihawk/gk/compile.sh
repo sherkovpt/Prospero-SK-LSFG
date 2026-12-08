@@ -20,4 +20,4 @@ c() { # name bindings push-bytes
   LD_PRELOAD=$SHIM RADVC_CACHE=$1.cache python3 ../../shaders/radvc.py $1.spv $2 $3 "" > /dev/null 2>&1
 }
 c menu_gk 3,7 0         # storage image + UI buffer, no push constants (the pack's 'menu' layout)
-c overlay_gk 3 12       # storage image, 3 push dwords (the pack's 'overlay' layout)
+c overlay_gk 3,7 12     # storage image + UI buffer, 3 push dwords (gk_theme.h adds the buffer to the counter passes)

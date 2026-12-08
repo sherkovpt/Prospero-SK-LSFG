@@ -16,8 +16,15 @@
 #define MH_UI_ROWS 16
 #define MH_UI_COLS 44
 #ifdef GK_MENU
-/* + per row: the column where its value starts and the value's colour (gk/menu_gk.comp) */
-#define MH_UI_BYTES (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS + 2 * MH_UI_ROWS)
+/* + per menu row: the column where its value starts and the value's colour (gk/menu_gk.comp);
+ * + the status bar at the top of the screen (gk/overlay_gk.comp): a length byte, its text and a colour per character */
+#define GK_UI_VCOL (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS)
+#define GK_UI_VCLR (GK_UI_VCOL + MH_UI_ROWS)
+#define GK_UI_BAR (GK_UI_VCLR + MH_UI_ROWS)
+#define GK_BAR_MAX 80
+#define GK_UI_BARTXT (GK_UI_BAR + 1)
+#define GK_UI_BARCLR (GK_UI_BARTXT + GK_BAR_MAX)
+#define MH_UI_BYTES ((GK_UI_BARCLR + GK_BAR_MAX + 7) & ~7)
 #else
 #define MH_UI_BYTES (64 + MH_UI_ROWS * MH_UI_COLS + MH_UI_ROWS)
 #endif

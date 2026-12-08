@@ -130,7 +130,7 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   LG50.need_ext = h.need_ext;
   g_lsfg_pack = b;
 #ifdef GK_MENU
-  char theme[96];
+  char theme[160];
   gk_theme_apply(&LG50, theme, sizeof theme);
   snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s",
            h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme);
