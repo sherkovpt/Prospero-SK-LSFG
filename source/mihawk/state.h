@@ -87,7 +87,16 @@ struct mh_state {
    * broadcasts this aligned float to both internal scale fields. */
   uint32_t drs_scale_bits;
 #endif
+#ifdef GK_MENU
+  /* The game reads several pad handles per frame (an idle one too). mh_pad keeps each handle's last buttons and
+   * publishes them together in pad_buttons; a handle not read for GK_PAD_STALE flips drops out. */
+  uint32_t gk_pad_h[4];                  /* handle + 1 (0 = free slot) */
+  uint32_t gk_pad_b[4];
+  uint64_t gk_pad_t[4];                  /* s->calls at its last read */
+  uint32_t gk_pad_handles, gk_pad_pad;   /* distinct handles seen (diagnostic) */
+#endif
 };
+#define GK_PAD_STALE 8u
 #define MH_STG_SIZE 0x100000ULL
 #define MH_DBL_SLOT 0x10000ULL
 #define MH_OFF_DBL 0x100000ULL           /* listas duplas (2 x 64 KB) */

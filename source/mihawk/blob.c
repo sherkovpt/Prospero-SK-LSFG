@@ -163,11 +163,33 @@ int mh_pad(int handle, uint8_t *data) {
   s->pad_rc = (uint32_t)rc;
   if (rc == 0 && data) {
     uint32_t b = *(uint32_t *)data;
+#ifdef GK_MENU
+    {   /* merge every handle read in the last few frames: the last read alone is often an idle handle */
+      uint32_t own = b & 0x7fffffffu, key = (uint32_t)handle + 1u, merged = 0;
+      int slot = -1, old = 0;
+      for (int i = 0; i < 4; i++) {
+        if (s->gk_pad_h[i] == key) slot = i;
+        if (s->gk_pad_t[i] < s->gk_pad_t[old]) old = i;
+      }
+      if (slot < 0) {
+        for (int i = 0; i < 4 && slot < 0; i++) if (!s->gk_pad_h[i]) slot = i;
+        if (slot < 0) slot = old;
+        s->gk_pad_handles++;
+      }
+      s->gk_pad_h[slot] = key; s->gk_pad_b[slot] = own; s->gk_pad_t[slot] = s->calls;
+      for (int i = 0; i < 4; i++)
+        if (s->gk_pad_h[i] && s->calls - s->gk_pad_t[i] <= GK_PAD_STALE) merged |= s->gk_pad_b[i];
+      b = (b & 0x80000000u) | merged;
+    }
+#endif
     s->pad_buttons = b; s->pad_or |= b; s->pad_seq++;
     for (int i = 0; i < 4; i++) s->pad_sticks[i] = data[4 + i];
     if (s->menu_open || (s->mask_c1 && (b & s->mask_c1) == s->mask_c1) || (s->mask_c2 && (b & s->mask_c2) == s->mask_c2)) {
       *(uint32_t *)data = b & 0x80000000u;
       data[4] = data[5] = data[6] = data[7] = 0x80; data[8] = data[9] = 0;
+#ifdef GK_MENU
+      data[52] = 0;                      /* ScePadData.touchData.touchNum: no touches (as ps5-mvfg) */
+#endif
       s->pad_masked++;
     }
   }

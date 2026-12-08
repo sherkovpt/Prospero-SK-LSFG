@@ -1325,6 +1325,11 @@ int main(void) {
       if (drs_ctrl.cooldown_windows != 0xffffffffu)
         drs40_tick(&drs_ctrl, pid, f, &s, focus_watch.paused);
       #endif
+#ifdef GK_MENU
+      if (pad_rc == 0 && (t == 10 || t % 60 == 30))
+        fprintf(f, "t=%d pad: reads=%u handles=%u buttons_seen=%#x masked=%u rc=%d menu=%d\n", t, s.pad_seq,
+                s.gk_pad_handles, s.pad_or, s.pad_masked, (int)s.pad_rc, g_menu_open);
+#endif
       if (!active_reported && s.stage == 5 && s.gen_frames >= 10) {
         active_reported = 1;
         fprintf(f, "generated flip requests observed: game flip calls=%lu generated=%lu stage=%d\n", s.calls, s.gen_frames, s.stage);
