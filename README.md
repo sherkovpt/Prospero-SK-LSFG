@@ -87,8 +87,20 @@ All versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/rele
 4. Select or drop your `Lossless.dll`, wait for **Done**, then click **Download lossless.pack**. The
    DLL is processed in your browser and is not uploaded anywhere. The page loads Pyodide from
    jsDelivr, so it needs internet access.
-5. With GTA VI closed, copy `lossless.pack` to **`/data/lpz/lossless.pack`** on the PS5 with Web File
-   Manager or FTP.
+5. With GTA VI closed, copy the file to the PS5 with Web File Manager or FTP, into the folder
+   **`/data/lpz`**. Create the `lpz` folder inside `/data` if it is not there yet. Some FTP servers show
+   the same folder as `/user/data/lpz`.
+
+> [!IMPORTANT]
+> The pack must end up exactly here, with this name:
+>
+> ```text
+> /data/lpz/lossless.pack
+> ```
+>
+> Keep the name `lossless.pack`, in lower case. If the browser saved it as `lossless (1).pack` or
+> similar, rename it. Without the pack, the payload shows *"copy your private lossless.pack to
+> /data/lpz first"* and does not start.
 
 A pack made by the gk-lzp-lsfg v0.9 converter works too: the format is the same (no-Guard, ABI 2).
 Do not use upstream LPZ Framegen's builder: it makes its Guard pack, not the one Prospero-SK-LSFG needs. If
@@ -96,14 +108,15 @@ the pack is missing or invalid, the payload stops before patching the game.
 
 ## Quick start
 
-1. Cold boot with GTA VI closed. Do not load the FPS Unlocker, the PS Patch System or another
+1. Check that your pack is at **`/data/lpz/lossless.pack`** (see [Make your lossless.pack](#make-your-losslesspack)).
+2. Cold boot with GTA VI closed. Do not load the FPS Unlocker, the PS Patch System or another
    frame-generation payload: they patch the same code.
-2. Set PS5 **120 Hz Output** and **VRR** to Automatic, and keep the output at 4K.
-3. Load `prospero-sk-lsfg.elf`, then start GTA VI and load Story Mode. Frame generation starts once
+3. Set PS5 **120 Hz Output** and **VRR** to Automatic, and keep the output at 4K.
+4. Load `prospero-sk-lsfg.elf`, then start GTA VI and load Story Mode. Frame generation starts once
    gameplay is on screen.
-4. Open the menu with **L1 + R1 + Touchpad**. The frame rate and game patches apply at the next
+5. Open the menu with **L1 + R1 + Touchpad**. The frame rate and game patches apply at the next
    launch; the rest applies at once.
-5. After closing the game, cold reboot before playing again (one game session per boot).
+6. After closing the game, cold reboot before playing again (one game session per boot).
 
 Logs are written to `/data/lpz/auto.txt`, `boot3.txt` and `mihawk.txt`. The menu and patch settings
 are stored in `/data/lpz/gk-menu.txt` and `/data/lpz/gk-patches.txt`. The full menu reference is in
