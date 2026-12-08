@@ -1,5 +1,5 @@
 shader: MESA_SHADER_COMPUTE
-source_blake3: {0x20eb09d0, 0x27048e6d, 0xf054f797, 0x2ea6c3dd, 0xe3c5f9f7, 0x633aca96, 0x2eb3221b, 0xc86b5ab5}
+source_blake3: {0x4748d89c, 0xaac27b38, 0xd54dfea0, 0xb8548d18, 0x9debe898, 0x7f1d3db2, 0x850bcfe3, 0x190df3eb}
 workgroup_size: 8, 8, 1
 num_ssbos: 1
 num_images: 1
@@ -129,8 +129,8 @@ impl main {
         32     %95 = @load_ssbo (%93, %94 (0x330)) (access=readonly|reorderable|smem-amd, align_mul=1073741824, align_offset=816, offset_shift=0)
         32     %96 = load_const (0x00000001)
         32     %97 = extract_u8 %95, %3 (0x0)
-        32     %98 = load_const (0x00000050 = 80)
-        32     %99 = imin %97, %98 (0x50)
+        32     %98 = load_const (0x00000070 = 112)
+        32     %99 = imin %97, %98 (0x70)
         32    %100 = load_const (0x0000000e = 14)
         32    %101 = imul %99, %100 (0xe)
         32    %102 = isub %19 (0xf00), %101
@@ -227,8 +227,8 @@ impl main {
             32    %182 = fsub %91, %181
             32    %183 = fmul %92, %178
             32    %184 = fsub %92, %183
-            32    %185 = load_const (0x00000381 = 897)
-            32    %186 = iadd %185 (0x381), %117
+            32    %185 = load_const (0x000003a1 = 929)
+            32    %186 = iadd %185 (0x3a1), %117
             32    %187 = iand %186, %124 (0xfffffffc)
             32    %188 = @load_ssbo (%93, %187) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
             32    %189 = iand %186, %13 (0x3)
@@ -488,7 +488,7 @@ BB7
 	 s4: %94:s[4-7] = s_load_dwordx4 %28:s[2-3], 32 storage:buffer semantics:private,reorder
 	 s1: %96:s[0] = s_buffer_load_dword %94:s[4-7], 0x330 storage:buffer semantics:private,reorder
 	 s1: %98:s[0],  s1: %338:scc = p_extract %96:s[0], 0, 8, 0
-	 s1: %100:s[0],  s1: %339:scc = s_min_i32 %98:s[0], 0x50
+	 s1: %100:s[0],  s1: %339:scc = s_min_i32 %98:s[0], 0x70
 	 s1: %102:s[0] = s_mul_i32 (is16bit)%100:s[0], 14
 	 s1: %103:s[2],  s1: %340:scc = s_sub_i32 0xf00, %102:s[0]
 	 s1: %104:s[3],  s1: %341:scc = s_abs_i32 %103:s[2]
@@ -578,7 +578,7 @@ BB14
 	 v1: %177:v[6] = p_phi %176:v[6], 0
 	 s1: %0:exec_lo = p_parallelcopy %376:s[17]
 	p_logical_start
-	 v1: %187:v[1] = v_add_u32 0x381, %118:v[1]
+	 v1: %187:v[1] = v_add_u32 0x3a1, %118:v[1]
 	 v1: %188:v[0] = v_and_b32 -4, %187:v[1]
 	 v1: %189:v[0] = buffer_load_dword %94:s[4-7], %188:v[0], 0 offen storage:buffer semantics:private,reorder
 	 v1: %179:v[6] = v_mul_f32 0x3f19999a, %177:v[6]
@@ -894,7 +894,7 @@ BB7:
 	s_mov_b32 exec_lo, s1                                       ; befe0301
 	s_waitcnt lgkmcnt(0)                                        ; bf8cc07f
 	s_bfe_u32 s0, s0, 0x80000                                   ; 9380ff00 00080000
-	s_min_i32 s0, s0, 0x50                                      ; 8300ff00 00000050
+	s_min_i32 s0, s0, 0x70                                      ; 8300ff00 00000070
 	s_mul_i32 s0, s0, 14                                        ; 93008e00
 	s_sub_i32 s2, 0xf00, s0                                     ; 818200ff 00000f00
 	s_abs_i32 s3, s2                                            ; be833402
@@ -963,7 +963,7 @@ BB12:
 	v_mov_b32_e32 v6, 0                                         ; 7e0c0280
 BB14:
 	s_mov_b32 exec_lo, s17                                      ; befe0311
-	v_add_nc_u32_e32 v1, 0x381, v1                              ; 4a0202ff 00000381
+	v_add_nc_u32_e32 v1, 0x3a1, v1                              ; 4a0202ff 000003a1
 	v_and_b32_e32 v0, -4, v1                                    ; 360002c4
 	buffer_load_dword v0, v0, s[4:7], 0 offen                   ; e0301000 80010000
 	v_mul_f32_e32 v6, 0x3f19999a, v6                            ; 100c0cff 3f19999a

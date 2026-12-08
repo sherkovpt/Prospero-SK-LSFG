@@ -1,6 +1,7 @@
 #version 450
 // gk-lzp-lsfg status bar: a thin, dark, translucent strip across the top of the screen with one line of centred text
-// (after the monitor bar of onionHEN), e.g.  GAME 40.1 FPS   |   LSFG 80.2 FPS   |   TARGET 40 LOCK   |   RES 50%
+// (after the monitor bar of onionHEN), e.g.
+//   GAME 40.1 FPS  |  LSFG 80.2 FPS  |  TARGET 40 LOCK  |  RES 50%  |  CPU 62C 35%  |  GPU 58C  |  RAM 9.8 GB
 // mihawk writes the text and a colour per character into the UI buffer once a second (gk_menu.h gk_bar_update).
 // Replaces the pack's 'overlay' kernel (gk/gk_theme.h): binding 0 = 4K display image, binding 1 = the UI buffer (the
 // menu's text and font), the same three push constants, 8x8 groups. gk_theme.h also widens the pack's saved box to the
@@ -18,7 +19,7 @@ layout(push_constant) uniform Params {
 const int W = 3840, BARH = 48;                 // gk_theme.h GK_BAR_H
 const int ROWS = 16, COLS = 44;
 const int BAR = 64 + ROWS * COLS + 3 * ROWS;    // state.h GK_UI_BAR: length byte, then text, then colours
-const int TXT = BAR + 1, MAXC = 80, CLR = TXT + MAXC, FONT = 4096;
+const int TXT = BAR + 1, MAXC = 112, CLR = TXT + MAXC, FONT = 4096;   // state.h GK_BAR_MAX
 const int GW = 16, GH = 32, CW = 14, TY = (BARH - GH) / 2;
 const vec3 PINK = vec3(1.00, 0.24, 0.60), VIOLET = vec3(0.70, 0.45, 1.00), CYAN = vec3(0.18, 0.85, 1.00);
 

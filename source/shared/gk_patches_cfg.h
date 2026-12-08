@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define GK_PATCH_CFG   "/data/lpz/gk-patches.txt"
 #define GK_XML_DIR     "/data/lpz/patches"
@@ -59,6 +60,8 @@ __attribute__((unused)) static int gk_patch_cfg_save(const struct gk_patch_cfg *
   if (!f) return 0;
   for (int i = 0; i < GK_NPATCH_KEYS; i++)
     fprintf(f, "%s=%d\n", GK_PATCH_KEYS[i].key, *(const int *)((const char *)c + GK_PATCH_KEYS[i].off));
+  fprintf(f, "target_fps=%d\n", gk_target_ok(c->target_fps) ? c->target_fps : 40);
+  fflush(f); fsync(fileno(f));             /* on disk before a cold reboot */
   fclose(f);
   return rename(GK_PATCH_CFG ".tmp", GK_PATCH_CFG) == 0;
 }

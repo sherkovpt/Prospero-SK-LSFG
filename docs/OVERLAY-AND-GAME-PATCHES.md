@@ -31,7 +31,7 @@ panel never flickers between real and generated frames. It starts again when the
 
 | Page | Rows |
 | --- | --- |
-| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), FPS counter (On/Off), Game patches >, Save and close |
+| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Game patches >, Save and close |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
 | **XML patches** | One row per entry found at this launch, with On / Off / N/A. The bottom line shows the entry's note or why it was skipped |
 
@@ -41,6 +41,8 @@ Files written by the menu:
 - `/data/lpz/gk-patches.txt`: `motion_blur_off=`, `weather_fix=`, `perf_graphics=`, `xml_patches=`,
   `target_fps=` (30, 40 or 50).
 - `/data/lpz/switches/xml-<id>`: an empty file means that XML entry is switched on.
+
+Every change is written to these files at once, so a cold reboot with the menu still open keeps it.
 
 **Game patches and the frame-rate target apply at the next game launch.** boot3 writes code only
 while the game is stopped at startup. This build allows one game session per boot, so the next
@@ -76,7 +78,12 @@ kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuildin
 
 - The panel keeps the bindings and the 1472×1088 box of the pack's menu.
 - The status bar is a 48-pixel strip across the top of the 4K frame:
-  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50%`. mihawk writes the text once a second.
+  `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 9.8 GB`.
+  mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`, and
+  CPU use from FreeBSD's `kern.cp_time` (all cores). GPU is the SoC sensor
+  (`sceKernelGetSocSensorTemperature(0)`): the GPU is on that chip, and a payload has no GPU-only
+  sensor or GPU load figure. RAM is `hw.physmem` minus the free pages in `vm.stats`. A metric whose
+  call fails is left out, and the first sample is logged in `mihawk.txt` (`gk bar metrics:`).
   The pack saves and restores only a 273×112 box around its old counter, which the generator needs
   clean in the previous frame. So mihawk adds a 3840×48 image (about 2 MB more GPU memory) and points
   the counter's save and restore passes at that strip. The counter passes also get the UI buffer for

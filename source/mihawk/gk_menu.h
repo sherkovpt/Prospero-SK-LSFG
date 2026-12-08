@@ -11,12 +11,16 @@
  * switches), XML patches (every entry boot3 found, switched with /data/lpz/switches/xml-<id>). The frame-rate target
  * and the game patches apply at the next game launch, after a cold reboot in this one-session build; the FPS lock
  * applies at once (it holds the game at this session's target, see mh_pace in blob.c).
- * The panel and the status bar (the "FPS counter" setting) are drawn by gk/menu_gk.comp and gk/overlay_gk.comp
+ * The panel and the status bar (the "Status bar" setting, fps_counter in gk-menu.txt) are drawn by gk/menu_gk.comp and gk/overlay_gk.comp
  * (gk/gk_theme.h); gk_bar_update writes the bar's text. Included by main.c after menu_logic.h (reuses its g_set, g_ui, ui_line,
  * ui_item, ui_action, apply_live, ui_push and g_menu_open). */
 #pragma once
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/sysctl.h>
 #include "../shared/gk_patches_cfg.h"
+int sceKernelGetCpuTemperature(int *);
+int sceKernelGetSocSensorTemperature(int, int *);
 
 #if defined(GK_CLOSE_DRAIN) && defined(LPZ_HEADLESS)
 #error GK_MENU needs mh_pad in the blob (blob.c leaves it out for GK_CLOSE_DRAIN + LPZ_HEADLESS)
@@ -47,6 +51,7 @@ static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
   fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\n", g_set.fg, g_set.fps, g_gk_lock);
+  fflush(c); fsync(fileno(c));             /* on disk before a cold reboot */
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
 }
@@ -143,33 +148,100 @@ static void gk_bar_put(const char *s, int colour) {
     g_ui[GK_UI_BARTXT + g_bar_n] = (uint8_t)*s; g_ui[GK_UI_BARCLR + g_bar_n] = (uint8_t)colour;
   }
 }
+/* ---- console metrics for the bar, read once a second in this process. Each one is left out of the bar when its call
+ * fails. CPU and SoC temperature: libkernel (as the SDK's hwinfo sample). CPU use: FreeBSD kern.cp_time, all cores.
+ * RAM: hw.physmem minus the free pages of vm.stats. The SoC sensor is shown as GPU: the GPU sits on that chip and no
+ * GPU-only sensor or GPU load figure is exposed to a payload. The first sample is logged in full (mihawk.txt). */
+struct gk_sys { int cpu_t, soc_t, cpu_pct, ram_mb10; };
+static long g_cp_last[5];
+static int g_sys_logged;
+static FILE *g_sys_log;
+static unsigned long gk_sysctl_ul(const char *name, int *ok) {
+  unsigned long v = 0; size_t n = sizeof v;
+  unsigned int u = 0;
+  if (sysctlbyname(name, &v, &n, NULL, 0) == 0 && n == sizeof v) { *ok = 1; return v; }
+  n = sizeof u;
+  if (sysctlbyname(name, &u, &n, NULL, 0) == 0 && n == sizeof u) { *ok = 1; return u; }
+  *ok = 0; return 0;
+}
+static void gk_sys_sample(struct gk_sys *m) {
+  m->cpu_t = m->soc_t = m->cpu_pct = m->ram_mb10 = -1;
+  int t = 0, rc_c = sceKernelGetCpuTemperature(&t);
+  if (!rc_c && t > 0 && t < 125) m->cpu_t = t;
+  int rc_s = sceKernelGetSocSensorTemperature(0, &t);
+  if (!rc_s && t > 0 && t < 125) m->soc_t = t;
+  long cp[5] = {0}; size_t n = sizeof cp;
+  int rc_cp = sysctlbyname("kern.cp_time", cp, &n, NULL, 0);
+  if (!rc_cp && n == sizeof cp) {
+    long busy = 0, all = 0;
+    for (int i = 0; i < 5; i++) { long d = cp[i] - g_cp_last[i]; all += d; if (i != 4) busy += d; }
+    if (g_cp_last[4] && all > 0 && busy >= 0) m->cpu_pct = (int)(busy * 100 / all);
+    memcpy(g_cp_last, cp, sizeof cp);
+  }
+  int ok_p, ok_f, ok_s;
+  unsigned long phys = gk_sysctl_ul("hw.physmem", &ok_p), fr = gk_sysctl_ul("vm.stats.vm.v_free_count", &ok_f);
+  unsigned long pg = gk_sysctl_ul("vm.stats.vm.v_page_size", &ok_s);
+  if (ok_p && ok_f && ok_s && pg && phys > fr * pg) m->ram_mb10 = (int)((phys - fr * pg) * 10 / (1024UL * 1024 * 1024));
+  if (!g_sys_logged && g_sys_log) {
+    g_sys_logged = 1;
+    int ok; char sens[96]; int k = 0;
+    for (int i = 0; i < 6 && k < (int)sizeof sens - 12; i++) {
+      int st = 0, r = sceKernelGetSocSensorTemperature(i, &st);
+      k += snprintf(sens + k, sizeof sens - k, " %d=%d%s", i, r ? -1 : st, r ? "!" : "");
+    }
+    fprintf(g_sys_log, "gk bar metrics: cpu_temp rc=%d soc sensors:%s cp_time rc=%d len=%zu physmem=%lu pages: size=%lu "
+            "total=%lu free=%lu inactive=%lu wired=%lu active=%lu\n", rc_c, sens, rc_cp, n, phys, pg,
+            gk_sysctl_ul("vm.stats.vm.v_page_count", &ok), fr, gk_sysctl_ul("vm.stats.vm.v_inactive_count", &ok),
+            gk_sysctl_ul("vm.stats.vm.v_wire_count", &ok), gk_sysctl_ul("vm.stats.vm.v_active_count", &ok));
+  }
+}
+static void gk_bar_sep(void);
 /* real10 / out10: FPS x10; drs_pct: game render scale (0 = unknown) */
 static void gk_bar_update(pid_t pid, uint32_t real10, uint32_t out10, int drs_pct) {
   char v[32];
+  struct gk_sys m; gk_sys_sample(&m);
   const int tgt = gk_session_fps();
   memset(g_ui + GK_UI_BAR, 0, MH_UI_BYTES - GK_UI_BAR);
   g_bar_n = 0;
   int health = real10 * 100 >= (uint32_t)tgt * 960 ? GB_MINT : real10 * 100 >= (uint32_t)tgt * 850 ? GB_AMBER : GB_ROSE;
   gk_bar_put("GAME ", GB_PINK);
   snprintf(v, sizeof v, "%u.%u", real10 / 10, real10 % 10); gk_bar_put(v, health); gk_bar_put(" FPS", GB_DIM);
-  gk_bar_put("   |   ", GB_DIM);
+  gk_bar_sep();
   if (g_set.fg) {
     gk_bar_put("LSFG ", GB_CYAN);
     snprintf(v, sizeof v, "%u.%u", out10 / 10, out10 % 10); gk_bar_put(v, GB_WHITE); gk_bar_put(" FPS", GB_DIM);
   } else { gk_bar_put("LSFG ", GB_CYAN); gk_bar_put("OFF", GB_DIM); }
-  gk_bar_put("   |   ", GB_DIM);
+  gk_bar_sep();
   gk_bar_put("TARGET ", GB_AMBER);
   snprintf(v, sizeof v, "%d", tgt); gk_bar_put(v, GB_WHITE);
   gk_bar_put(g_gk_lock ? " LOCK" : " +", g_gk_lock ? GB_MINT : GB_DIM);
   if (drs_pct > 0) {
-    gk_bar_put("   |   ", GB_DIM);
+    gk_bar_sep();
     gk_bar_put("RES ", GB_VIOLET);
     snprintf(v, sizeof v, "%d%%", drs_pct); gk_bar_put(v, GB_WHITE);
+  }
+  if (m.cpu_t > 0 || m.cpu_pct >= 0) {      /* temperatures: amber from 75, rose from 85 degrees */
+    gk_bar_sep();
+    gk_bar_put("CPU ", GB_MINT);
+    if (m.cpu_t > 0) { snprintf(v, sizeof v, "%d\xb0" "C", m.cpu_t); gk_bar_put(v, m.cpu_t >= 85 ? GB_ROSE : m.cpu_t >= 75 ? GB_AMBER : GB_WHITE); }
+    if (m.cpu_t > 0 && m.cpu_pct >= 0) gk_bar_put(" ", GB_WHITE);
+    if (m.cpu_pct >= 0) { snprintf(v, sizeof v, "%d%%", m.cpu_pct); gk_bar_put(v, GB_WHITE); }
+  }
+  if (m.soc_t > 0) {
+    gk_bar_sep();
+    gk_bar_put("GPU ", GB_VIOLET);
+    snprintf(v, sizeof v, "%d\xb0" "C", m.soc_t); gk_bar_put(v, m.soc_t >= 85 ? GB_ROSE : m.soc_t >= 75 ? GB_AMBER : GB_WHITE);
+  }
+  if (m.ram_mb10 > 0) {
+    gk_bar_sep();
+    gk_bar_put("RAM ", GB_AMBER);
+    snprintf(v, sizeof v, "%d.%d", m.ram_mb10 / 10, m.ram_mb10 % 10); gk_bar_put(v, GB_WHITE); gk_bar_put(" GB", GB_DIM);
   }
   g_ui[GK_UI_BAR] = (uint8_t)g_bar_n;
   kernel_proc_copyin(pid, g_ui + GK_UI_BAR, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_BAR,
                      MH_UI_BYTES - GK_UI_BAR);
 }
+static void gk_bar_sep(void) { gk_bar_put("  |  ", GB_DIM); }
 
 static void gk_ui_build(void) {
   memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
@@ -182,7 +254,7 @@ static void gk_ui_build(void) {
     gk_onoff_item(3, g_sel == GM_FG, "Frame generation", g_set.fg);
     gk_item(4, g_sel == GM_RATE, "Frame rate (real / shown)", gk_rate_name(g_pcfg.target_fps), GV_NUM);
     gk_onoff_item(5, g_sel == GM_LOCK, "FPS lock", g_gk_lock);
-    gk_onoff_item(6, g_sel == GM_FPS, "FPS counter", g_set.fps);
+    gk_onoff_item(6, g_sel == GM_FPS, "Status bar", g_set.fps);
     ui_action(8, g_sel == GM_PATCHES, "Game patches  >");
     ui_action(9, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
@@ -193,7 +265,7 @@ static void gk_ui_build(void) {
         if (g_gk_lock) snprintf(d, sizeof d, "     Holds the game at %d FPS (%d shown).", sfps, 2 * sfps);
         else snprintf(d, sizeof d, "     Off: the game may run past %d FPS.", sfps);
         break;
-      case GM_FPS: snprintf(d, sizeof d, "     GAME: real FPS.  OUT: frames shown."); break;
+      case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
@@ -258,6 +330,7 @@ static void gk_ui_build(void) {
 
 static int gk_pcfg_changed(void) { return memcmp(&g_pcfg, &g_pcfg_boot, sizeof g_pcfg) != 0 || g_xml_dirty; }
 static void gk_menu_init(FILE *log) {
+  g_sys_log = log;
   gk_patch_cfg_load(&g_pcfg); g_pcfg_boot = g_pcfg;
   gk_xml_load(log);
   uint64_t a = gk_rdtsc(); usleep(200000); g_gk_tsc_mhz = (gk_rdtsc() - a) / 200000.0;
@@ -341,6 +414,11 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
       }
       if (g_page != GP_MAIN && gk_pcfg_changed() && !g_msg[0])
         snprintf(g_msg, sizeof g_msg, "  Applies at the next launch (cold reboot)");
+      /* written at once: a cold reboot with the menu still open keeps the change too */
+      if (g_menu_open) {
+        gk_settings_save();
+        if (!gk_patch_cfg_save(&g_pcfg)) snprintf(g_msg, sizeof g_msg, "  Could not save " GK_PATCH_CFG);
+      }
     }
     if (pressed & BT_CIRCLE) {
       if (g_page == GP_XML) { g_page = GP_PATCHES; g_sel = GQ_XML; changed = 1; }
