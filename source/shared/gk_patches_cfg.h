@@ -1,7 +1,7 @@
 /* gk game patches - shared by boot3 (applies them while GTA VI starts) and the in-game menu (switches them).
  *
  *   /data/lpz/gk-patches.txt         built-in patch switches, key=0|1 (missing file or key = the v0.9 default)
- *   /data/lpz/patches/*.xml          the player's own patches, PS Patch System XML format
+ *   /data/lpz/patches/<name>.xml     the player's own patches, PS Patch System XML format
  *   /data/user/patches/xml_prospero/PPSA38500.xml   the PS Patch System's own file (read too, never changed)
  *   /data/lpz/switches/xml-<id>      an empty file: that XML entry is switched on (the menu creates/removes it)
  *   /data/lpz/xml-list.txt           written by boot3 at every launch: what it found and what it did (the menu reads it)
