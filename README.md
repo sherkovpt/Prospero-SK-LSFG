@@ -31,20 +31,12 @@
 
 ### v0.1.2 · 8 December 2026
 
-- **New name: Prospero-SK-LSFG.** The payload is now `prospero-sk-lsfg.elf` and the converter
-  `prospero-sk-lsfg-dll-converter.zip`. The menu and PS5 notifications show the new name.
-  Nothing else changed: your settings and `lossless.pack` stay as they are. If you used the old
-  `prospero-fg.elf`, delete it so you do not load both.
-- The repository moved to [sherkovpt/Prospero-SK-LSFG](https://github.com/sherkovpt/Prospero-SK-LSFG);
-  old links redirect. In Payload Manager, replace the old source with the address below.
+- **New name: Prospero-SK-LSFG.** The menu and PS5 notifications show the new name, and the payload
+  file is now `prospero-sk-lsfg.elf`. Your settings and `lossless.pack` stay as they are.
 
 ### v0.1.1 · 8 December 2026
 
-- **Frame generation starts sooner after you load into the game.** It used to wait for the game's
-  depth texture as well as its motion vectors, which could add about 45 seconds. Prospero-SK-LSFG never
-  uses the depth texture, so now it only waits for the motion vectors and a steady display.
-- `mihawk.txt` now shows how many seconds the start-up wait took, and why the CPU use and RAM
-  readings fail on the console.
+- **Frame generation starts sooner after you load into the game**, up to about 45 seconds sooner.
 
 ### v0.1.0 · 8 December 2026
 
