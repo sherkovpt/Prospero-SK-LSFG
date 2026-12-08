@@ -29,9 +29,9 @@ int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
 #include "../shared/brand.h"
 static void notify(const char *msg) {
-  char buf[512], named[256];
+  char buf[1280], named[256];
   msg = brand_msg(msg, named, sizeof named);
-  snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
+  snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{%s\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", brand_icon_json(), msg);
   sceNotificationSend(0xFE, true, buf);
 }
 static pid_t find_game(void) {
@@ -59,6 +59,9 @@ static void logf2(const char *msg) { if (g_log) { fprintf(g_log, "%s\n", msg); f
   ".global " #name "_end\n" #name "_end:\n.previous\n"); extern const unsigned char name[], name##_end[];
 EMBED(elf_boot3, STR(BOOT3_ELF))
 EMBED(elf_mihawk, STR(MIHAWK_ELF))
+#if defined(NOTIFY_ICON) && defined(GK_ICON_FILE)
+EMBED(notify_icon, STR(NOTIFY_ICON))   /* assets/notify-icon.png, written to GK_ICON_FILE for the notifications */
+#endif
 /* manda um ELF (da memoria) para o carregador local (elfldr) */
 static int launch(const unsigned char *p, const unsigned char *end) {
   int s = socket(AF_INET, SOCK_STREAM, 0); if (s < 0) return -2;
@@ -103,9 +106,15 @@ static int another_launcher(void) {
 static void nap(unsigned s) { while (s) { heartbeat(); unsigned k = s < 2 ? s : 2; sleep(k); s -= k; } }
 int main(void) {
   mkdir("/data/lpz", 0777);
+#if defined(NOTIFY_ICON) && defined(GK_ICON_FILE)
+  int icon_ok = brand_icon_install(notify_icon, (size_t)(notify_icon_end - notify_icon));
+#endif
   if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
   g_log = fopen("/data/lpz/auto.txt", "w");
   logf2("lpz framegen auto " LPZ_VERSION ": residente");
+#if defined(NOTIFY_ICON) && defined(GK_ICON_FILE)
+  logf2(icon_ok ? "notification icon: " GK_ICON_FILE : "notification icon: could not write " GK_ICON_FILE "; notifications without icon");
+#endif
   /* o que a frame gen precisa do GTA VI FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
   if (unlocker_running()) {

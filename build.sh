@@ -102,7 +102,9 @@ CLANG=clang OBJCOPY=llvm-objcopy "$PY" -I -B mkcave3.py > /dev/null      # third
 
 # 6. launcher, embedding the two payloads -> the single release elf
 cd "$ROOT/source/auto"
-"${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" $EXTRA_CFLAGS -DBOOT3_ELF="$(NP "$OUT/lpz_boot3.elf")" -DMIHAWK_ELF="$(NP "$OUT/lpz_mihawk.elf")" \
+ICON_CFLAGS=""
+[[ -f "$ROOT/assets/notify-icon.png" ]] && ICON_CFLAGS="-DNOTIFY_ICON=$(NP "$ROOT/assets/notify-icon.png")"   # used by GK_MENU builds
+"${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" $EXTRA_CFLAGS $ICON_CFLAGS -DBOOT3_ELF="$(NP "$OUT/lpz_boot3.elf")" -DMIHAWK_ELF="$(NP "$OUT/lpz_mihawk.elf")" \
     -o "$OUT/lpz_framegen.elf" main.c ../shared/fps_compat.c "${PS5LIBS[@]}"
 
 ls -l "$OUT"/lpz_*.elf

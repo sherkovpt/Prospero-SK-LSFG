@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Draw the payload icon in the banner's sunset-neon theme: assets/icon.png (512 px) and icons.json, the icon catalog
+"""Draw the payload icon in the banner's sunset-neon theme: assets/icon.png (512 px), assets/notify-icon.png (256 px,
+embedded in the ELF for PS5 notifications) and icons.json, the icon catalog
 Payload Manager reads (payloads.json "icons_url"; a base64 PNG of at most 12,288 characters, about 128 x 128).
 Needs numpy and Pillow. Run from the repository root: python tools/make_icon.py"""
 import base64
@@ -83,4 +84,5 @@ with open('icons.json', 'w', newline='\n') as fh:
     json.dump({'icons': {'prospero-sk-lsfg': uri}}, fh, indent=2)
     fh.write('\n')
 small.save('assets/icon-128.png', optimize=True)
+big.resize((256, 256), Image.LANCZOS).save('assets/notify-icon.png', optimize=True)   # embedded in the ELF, for notifications
 print('assets/icon.png, icons.json: %d colours, %d characters' % (colours, len(uri)))
