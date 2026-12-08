@@ -13,7 +13,7 @@ The XML parser and the "whole entry or nothing" rules are adapted from
 [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) (GPL-3.0), which has the same menu and patch
 design.
 
-Build it with `build_v0.10.sh` (same requirements as `build.sh`). It adds `-DGK_MENU -DGK_GAME_PATCHES`
+Build it with `build_prospero.sh` (same requirements as `build.sh`). It adds `-DGK_MENU -DGK_GAME_PATCHES`
 to the v0.9 flags. Without these two flags every source file builds exactly as before.
 
 ## The menu
@@ -65,6 +65,8 @@ launch comes after a cold reboot.
   frame time has passed since the previous one (it sleeps, then spins on the CPU clock for the last
   1/16 of the slot). Without it the game's timer floor alone lets real frames run past the target
   while LSFG is on. `mihawk.txt` logs `fps lock: ... waits=... avg_wait=...` every 30 s.
+  The lock is only offered at 30 / 60 and 50 / 100: at 40 / 80 the game always runs uncapped (40+),
+  as in v0.9, and the menu shows `40+` in place of On/Off.
 - 30 and 40 divide 120 Hz evenly. 50 / 100 does not, so without VRR it shows uneven frame pacing.
   On a base PS5 the GPU usually cannot hold 50 FPS, and the render scale drops to 40 %.
 - Fewer real FPS (30 / 60) means larger jumps between real frames, so LSFG shows more artefacts
@@ -77,6 +79,9 @@ At load, mihawk appends their code after the pack's code and points the pack's `
 kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
 
 - The panel keeps the bindings and the 1472×1088 box of the pack's menu.
+- The bar is opaque and is drawn over the whole strip in every frame, real and generated. The pack's
+  save/restore of the old counter box is dropped: it repainted the frame on screen while the next was
+  generated, and the bar blinked when the scan-out reached the top rows during that time.
 - The status bar is a 48-pixel strip across the top of the 4K frame:
   `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 LOCK | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 9.8 GB`.
   mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`, and

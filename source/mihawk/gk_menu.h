@@ -115,8 +115,11 @@ static int g_xml_top;                       /* first entry shown */
 static double g_gk_tsc_mhz;
 static uint64_t gk_rdtsc(void) { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((uint64_t)hi << 32) | lo; }
 static int gk_session_fps(void) { return gk_target_ok(g_pcfg_boot.target_fps) ? g_pcfg_boot.target_fps : 40; }
+/* the lock exists for 30 / 60 and 50 / 100; 40 / 80 always runs uncapped (40+), as in v0.9 */
+static int gk_lock_allowed(int fps) { return fps != 40; }
+static int gk_lock_active(void) { return g_gk_lock && gk_lock_allowed(gk_session_fps()); }
 static uint64_t gk_pace_ticks(void) {
-  if (!g_gk_lock || g_gk_tsc_mhz < 1.0) return 0;
+  if (!gk_lock_active() || g_gk_tsc_mhz < 1.0) return 0;
   return (uint64_t)(g_gk_tsc_mhz * 1e6 / gk_session_fps());
 }
 static void gk_pace_push(pid_t pid) {
@@ -214,7 +217,7 @@ static void gk_bar_update(pid_t pid, uint32_t real10, uint32_t out10, int drs_pc
   gk_bar_sep();
   gk_bar_put("TARGET ", GB_AMBER);
   snprintf(v, sizeof v, "%d", tgt); gk_bar_put(v, GB_WHITE);
-  gk_bar_put(g_gk_lock ? " LOCK" : " +", g_gk_lock ? GB_MINT : GB_DIM);
+  gk_bar_put(gk_lock_active() ? " LOCK" : " +", gk_lock_active() ? GB_MINT : GB_DIM);
   if (drs_pct > 0) {
     gk_bar_sep();
     gk_bar_put("RES ", GB_VIOLET);
@@ -248,12 +251,13 @@ static void gk_ui_build(void) {
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   char v[96], d[96];
   if (g_page == GP_MAIN) {
-    ui_line(0, 5, "  GK LSFG  ·  GTA VI");
+    ui_line(0, 5, "  PROSPERO FG  ·  GTA VI");
     ui_line(1, 3, "  2x LSFG  ·  " LPZ_VERSION);
     const int sfps = gk_session_fps();
     gk_onoff_item(3, g_sel == GM_FG, "Frame generation", g_set.fg);
     gk_item(4, g_sel == GM_RATE, "Frame rate (real / shown)", gk_rate_name(g_pcfg.target_fps), GV_NUM);
-    gk_onoff_item(5, g_sel == GM_LOCK, "FPS lock", g_gk_lock);
+    if (gk_lock_allowed(sfps)) gk_onoff_item(5, g_sel == GM_LOCK, "FPS lock", g_gk_lock);
+    else gk_item(5, g_sel == GM_LOCK, "FPS lock", "40+", GV_INFO);
     gk_onoff_item(6, g_sel == GM_FPS, "Status bar", g_set.fps);
     ui_action(8, g_sel == GM_PATCHES, "Game patches  >");
     ui_action(9, g_sel == GM_CLOSE, "Save and close");
@@ -262,7 +266,8 @@ static void gk_ui_build(void) {
       case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
       case GM_RATE: snprintf(d, sizeof d, "     Game target. Applies at the next launch."); break;
       case GM_LOCK:
-        if (g_gk_lock) snprintf(d, sizeof d, "     Holds the game at %d FPS (%d shown).", sfps, 2 * sfps);
+        if (!gk_lock_allowed(sfps)) snprintf(d, sizeof d, "     No lock at 40: the game runs at 40+.");
+        else if (g_gk_lock) snprintf(d, sizeof d, "     Holds the game at %d FPS (%d shown).", sfps, 2 * sfps);
         else snprintf(d, sizeof d, "     Off: the game may run past %d FPS.", sfps);
         break;
       case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
@@ -275,7 +280,7 @@ static void gk_ui_build(void) {
       ui_line(12, 3, d);
     }
   } else if (g_page == GP_PATCHES) {
-    ui_line(0, 5, "  GK LSFG  >  GAME PATCHES");
+    ui_line(0, 5, "  PROSPERO FG  >  GAME PATCHES");
     ui_line(1, 3, "  Applied at the next game launch");
     gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
     gk_onoff_item(4, g_sel == GQ_WEATHER, "Weather variation fix", g_pcfg.weather_fix);
@@ -294,7 +299,7 @@ static void gk_ui_build(void) {
     };
     ui_line(11, 6, HELP[g_sel]);
   } else {
-    snprintf(v, sizeof v, "  GK LSFG  >  XML PATCHES  (%d)", g_nxml);
+    snprintf(v, sizeof v, "  PROSPERO FG  >  XML PATCHES  (%d)", g_nxml);
     ui_line(0, 5, v);
     ui_line(1, 3, g_pcfg.xml ? "  Cross: switch  ·  next launch" : "  XML patches are set to Ignore");
     if (!g_nxml) {
@@ -335,7 +340,7 @@ static void gk_menu_init(FILE *log) {
   gk_xml_load(log);
   uint64_t a = gk_rdtsc(); usleep(200000); g_gk_tsc_mhz = (gk_rdtsc() - a) / 200000.0;
   if (log) fprintf(log, "gk menu: frame-rate target %d real FPS this session, FPS lock %s (clock %.1f MHz)\n",
-                   gk_session_fps(), g_gk_lock ? "on" : "off", g_gk_tsc_mhz);
+                   gk_session_fps(), gk_lock_active() ? "on" : g_gk_lock ? "off (not used at 40)" : "off", g_gk_tsc_mhz);
 }
 
 static void gk_menu_close(FILE *log) {
@@ -391,6 +396,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
           break;
         }
         case GM_LOCK:
+          if (!gk_lock_allowed(gk_session_fps())) { snprintf(g_msg, sizeof g_msg, "  No FPS lock at 40 / 80"); break; }
           g_gk_lock = !g_gk_lock; gk_pace_push(pid);
           if (log) fprintf(log, "gk menu: FPS lock %s at %d FPS\n", g_gk_lock ? "on" : "off", gk_session_fps());
           break;

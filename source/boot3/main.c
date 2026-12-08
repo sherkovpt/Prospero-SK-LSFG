@@ -56,8 +56,10 @@ _Static_assert(DRS_SCALE_ADDR + 4 <= MH_STATE_ADDR + 0xF00, "DRS scale exceeds M
 #endif
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
+#include "../shared/brand.h"
 static void notify(const char *msg) {
-  char buf[512];
+  char buf[512], named[256];
+  msg = brand_msg(msg, named, sizeof named);
   snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
   sceNotificationSend(0xFE, true, buf);
 }

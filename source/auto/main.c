@@ -27,8 +27,10 @@
 #include "../shared/app_info.h"
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
+#include "../shared/brand.h"
 static void notify(const char *msg) {
-  char buf[512];
+  char buf[512], named[256];
+  msg = brand_msg(msg, named, sizeof named);
   snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
   sceNotificationSend(0xFE, true, buf);
 }
@@ -139,7 +141,7 @@ int main(void) {
   notify("LPZ Framegen " LPZ_VERSION ": merged payload waiting for GTA VI");
   #else
 #if defined(GK_LSFG_ONLY) && defined(GK_MENU)
-  notify("gk-lzp-lsfg " LPZ_VERSION ": waiting for GTA VI (menu: hold L1+R1+Touchpad)");
+  notify(GK_BRAND " " LPZ_VERSION ": waiting for GTA VI (menu: hold L1+R1+Touchpad)");
 #elif defined(GK_LSFG_ONLY)
   notify("gk-lzp-lsfg v0.8: waiting for GTA VI");
 #else

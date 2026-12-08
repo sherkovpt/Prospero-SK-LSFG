@@ -1,11 +1,11 @@
 #version 450
-// gk-lzp-lsfg status bar: a thin, dark, translucent strip across the top of the screen with one line of centred text
+// Prospero FG status bar: a thin, dark, opaque strip across the top of the screen with one line of centred text
 // (after the monitor bar of onionHEN), e.g.
 //   GAME 40.1 FPS  |  LSFG 80.2 FPS  |  TARGET 40 LOCK  |  RES 50%  |  CPU 62C 35%  |  GPU 58C  |  RAM 9.8 GB
 // mihawk writes the text and a colour per character into the UI buffer once a second (gk_menu.h gk_bar_update).
 // Replaces the pack's 'overlay' kernel (gk/gk_theme.h): binding 0 = 4K display image, binding 1 = the UI buffer (the
-// menu's text and font), the same three push constants, 8x8 groups. gk_theme.h also widens the pack's saved box to the
-// 3840 x 48 strip this draws in.
+// menu's text and font), the same three push constants, 8x8 groups. Opaque: gk_theme.h drops the pack's save/restore
+// of the counter box, so the previous frame keeps the bar and the generated frame's strip must be fully redrawn.
 // on: 0 hides it; the other two push constants are not used here.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0, rgba8) uniform image2D target;
@@ -46,8 +46,7 @@ void main() {
 	if (pc.on == 0u || pc.real10 == 0xffffffffu || pc.tela10 == 0xffffffffu) return;   // all three read: RADV then keeps the pack layout (3 user SGPRs)
 	ivec2 q = ivec2(gl_GlobalInvocationID.xy);
 	if (q.x >= W || q.y >= BARH) return;
-	vec3 bg = imageLoad(target, q).rgb;
-	vec3 c = mix(bg, vec3(0.025, 0.015, 0.045), 0.62);
+	vec3 c = vec3(0.030, 0.020, 0.050);
 	if (q.y == BARH - 1) {                            // a faint neon hairline along the bottom edge
 		float x = float(q.x) / float(W);
 		vec3 n = x < 0.5 ? mix(PINK, VIOLET, x * 2.0) : mix(VIOLET, CYAN, x * 2.0 - 1.0);

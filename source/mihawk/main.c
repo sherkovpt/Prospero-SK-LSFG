@@ -121,8 +121,10 @@ extern const unsigned int WEIGHTS_LEN;
 
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
+#include "../shared/brand.h"
 static void notify(const char *msg) {
-  char buf[512];
+  char buf[512], named[256];
+  msg = brand_msg(msg, named, sizeof named);
   snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
   sceNotificationSend(0xFE, true, buf);
 }
@@ -389,7 +391,7 @@ static void ov_update(pid_t pid, struct mh_state *s) {
   uint64_t now = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)ts.tv_nsec / 1000ULL;
   uint32_t on = (uint32_t)g_set.fps;
 #ifdef GK_MENU
-  if (on) on |= (uint32_t)gk_session_fps() << 8 | (g_gk_lock ? 0x10000u : 0u);   /* gk/overlay_gk.comp colours */
+  if (on) on |= (uint32_t)gk_session_fps() << 8 | (gk_lock_active() ? 0x10000u : 0u);
 #endif
   if (g_lt && now > g_lt) {
     double dt = (now - g_lt) / 1e6;
@@ -1011,7 +1013,11 @@ int main(void) {
 #endif
   pid_t pid = find_game();
 #ifdef GK_LSFG_ONLY
+#ifdef GK_BRAND
+  fprintf(f, GK_BRAND " " LPZ_VERSION " mode=%d pid=%d passes=%u kernels=%u total=%#llx\n",
+#else
   fprintf(f, "gk-lzp-lsfg " LPZ_VERSION " mode=%d pid=%d passes=%u kernels=%u total=%#llx\n",
+#endif
           MODE, pid, LG50.npasses, LG50.nkernels, (unsigned long long)LG50.total);
 #else
   fprintf(f, "lpz framegen mihawk " LPZ_VERSION " modo=%d pid=%d passes=%d kernels=%d total=%#llx\n", MODE, pid, MP_NPASSES, MP_NKERNELS, MP_OFF_TOTAL);

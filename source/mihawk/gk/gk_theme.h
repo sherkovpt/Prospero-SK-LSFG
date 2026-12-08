@@ -4,11 +4,11 @@
  * Code: the pack's own copies stay in it; the two kernel table entries move to new code appended after the pack's
  * code, in the space before its descriptor tables.
  * Menu: same bindings, group size and 1472x1088 box, so its passes are unchanged.
- * Status bar: the pack saves and restores only a 273x112 box at (48, 48) around the old counter (the clean pixels the
- * generator needs in the previous frame). A full-width bar needs a 3840 x GK_BAR_H strip instead, so:
- *   - a new image for the strip is added after the pack's images (the GPU allocation grows by its size),
- *   - the save/restore passes of the counter box copy that strip to/from it,
- *   - the counter passes draw over the whole strip and also bind the UI buffer (text and font).
+ * Status bar: the counter passes draw over a 3840 x GK_BAR_H strip and also bind the UI buffer (text and font).
+ * The pack's save/restore passes of the old counter box (273x112 at 48, 48) are dropped. They put clean pixels back
+ * into the previous frame for the generator, but the previous frame is the one on screen while our list runs: when
+ * the scan-out passed the top rows during that window, the bar vanished for one refresh (it blinked). The bar is
+ * opaque instead, so the generated frame's strip is fully redrawn and nothing of the old bar shows through.
  * Nothing is swapped (the pack's look stays) when /data/lpz/switches/classic-menu exists, when the passes are not
  * exactly the ones lsfg/mklsfg.py writes, or when the code does not fit before the tables.
  * Included by lsfg_build.h in the private-pack (NO_LSFG) build. */
@@ -26,7 +26,6 @@ static struct lp_kernel g_gk_kernels[256];
 static unsigned char *g_gk_code;
 static uint32_t *g_gk_hip;
 static struct lp_pass *g_gk_passes;
-static struct lp_image *g_gk_images;
 
 /* the kernel used by every pass that matches; -1 if none or if they disagree */
 static int gk_find_kernel(const struct lp_pass *passes, uint32_t npasses, int menu) {
@@ -62,39 +61,30 @@ static int gk_theme_apply(struct lp_pipe *lp, char *note, size_t cap) {
     snprintf(note, cap, "classic menu (pack layout not recognised: menu=%d counter=%d)", km, ko);
     return 0;
   }
-  /* the counter's saved box: one image, restored and saved at least once each */
-  int save = -1, nres = 0, nsav = 0;
+  /* the counter box's save/restore passes: at least one of each */
+  int nres = 0, nsav = 0;
   for (uint32_t i = 0; i < lp->npasses; i++) {
     int b = gk_box_pass(lp, &lp->passes[i]);
-    if (!b) continue;
-    int img = b == 1 ? lp->passes[i].ref[0] : lp->passes[i].ref[1];
-    if (save >= 0 && img != save) { save = -2; break; }
-    save = img; nres += b == 1; nsav += b == 2;
+    nres += b == 1; nsav += b == 2;
   }
-  if (save < 0 || (uint32_t)save >= lp->nimages || !nres || !nsav || lp->nimages >= 4096) {
-    snprintf(note, cap, "classic menu (counter box not recognised: image=%d restores=%d saves=%d)", save, nres, nsav);
+  if (!nres || !nsav) {
+    snprintf(note, cap, "classic menu (counter box not recognised: restores=%d saves=%d)", nres, nsav);
     return 0;
   }
-  const struct lp_image *si = &lp->images[save];
-  uint32_t bsize = si->sw ? ((3840 + 127) / 128) * ((GK_BAR_H + 127) / 128) * 0x10000u   /* 64 KiB tiles of 128x128 */
-                          : ((3840u * GK_BAR_H * 4 + 0xffff) & ~0xffffu);
-  uint64_t boff = (lp->total - lp->off_images + 0xffff) & ~0xffffULL, total = lp->off_images + boff + bsize;
   #define AL256(x) (((x) + 255u) & ~255u)
   uint32_t om = AL256(lp->code_len), oo = AL256(om + (uint32_t)sizeof GK_MENU_K_CODE);
   uint32_t len = oo + (uint32_t)sizeof GK_OVERLAY_K_CODE;
   #undef AL256
-  if (len > lp->off_tables || total > (160ULL << 20)) {
-    snprintf(note, cap, "classic menu (no room: code %u > %llu or GPU %llu MiB)", len, (unsigned long long)lp->off_tables,
-             (unsigned long long)(total >> 20));
+  if (len > lp->off_tables) {
+    snprintf(note, cap, "classic menu (no room: code %u > %llu)", len, (unsigned long long)lp->off_tables);
     return 0;
   }
   unsigned char *code = calloc(1, len);
   uint32_t nhip = lp->nhipatch + (uint32_t)(sizeof GK_MENU_K_HIP + sizeof GK_OVERLAY_K_HIP) / 4;
   uint32_t *hip = malloc(nhip * 4);
   struct lp_pass *passes = malloc(lp->npasses * sizeof *passes);
-  struct lp_image *images = malloc((lp->nimages + 1) * sizeof *images);
-  if (!code || !hip || !passes || !images) {
-    free(code); free(hip); free(passes); free(images);
+  if (!code || !hip || !passes) {
+    free(code); free(hip); free(passes);
     snprintf(note, cap, "classic menu (out of memory)"); return 0;
   }
   memcpy(code, lp->code, lp->code_len);
@@ -109,30 +99,22 @@ static int gk_theme_apply(struct lp_pipe *lp, char *note, size_t cap) {
   g_gk_kernels[km].scratch = 0;
   g_gk_kernels[ko].off = oo; g_gk_kernels[ko].rsrc1 = GK_OVERLAY_K_RSRC1; g_gk_kernels[ko].rsrc2 = GK_OVERLAY_K_RSRC2;
   g_gk_kernels[ko].scratch = 0;
-  /* the strip image, and the passes that use the counter box */
-  memcpy(images, lp->images, lp->nimages * sizeof *images);
-  const int bar = (int)lp->nimages;
-  images[bar] = *si;
-  images[bar].off = (uint32_t)boff; images[bar].size = bsize; images[bar].w = 3840; images[bar].h = GK_BAR_H;
-  memcpy(passes, lp->passes, lp->npasses * sizeof *passes);
+  /* the passes: counter box save/restore dropped, counter passes widened to the strip with the UI buffer */
   const uint16_t gx = 3840 / 8, gy = GK_BAR_H / 8;
+  uint32_t np = 0;
   for (uint32_t i = 0; i < lp->npasses; i++) {
-    struct lp_pass *p = &passes[i];
-    int b = gk_box_pass(lp, &lp->passes[i]);
-    if (b) {
-      for (int j = 0; j < 6; j++) p->push[j] = 0;
-      p->push[4] = 3840; p->push[5] = GK_BAR_H;
-      p->ref[b == 1 ? 0 : 1] = (int16_t)bar;
-      p->gx = gx; p->gy = gy;
-    } else if (p->k == ko && p->nbind == 1) {
+    if (gk_box_pass(lp, &lp->passes[i])) continue;
+    struct lp_pass *p = &passes[np++];
+    *p = lp->passes[i];
+    if (p->k == ko && p->nbind == 1) {
       p->nbind = 2; p->type[1] = 'B'; p->ref[1] = -11;
       p->gx = gx; p->gy = gy;
     }
   }
-  free(g_gk_code); free(g_gk_hip); free(g_gk_passes); free(g_gk_images);
-  g_gk_code = code; g_gk_hip = hip; g_gk_passes = passes; g_gk_images = images;
+  free(g_gk_code); free(g_gk_hip); free(g_gk_passes);
+  g_gk_code = code; g_gk_hip = hip; g_gk_passes = passes;
   lp->kernels = g_gk_kernels; lp->code = code; lp->code_len = len; lp->hipatch = hip; lp->nhipatch = nhip;
-  lp->passes = passes; lp->images = images; lp->nimages++; lp->total = total;
-  snprintf(note, cap, "gk theme (menu kernel %d, status bar kernel %d, strip image %d, %d+%d box passes)", km, ko, bar, nres, nsav);
+  lp->passes = passes; lp->npasses = np;
+  snprintf(note, cap, "gk theme (menu kernel %d, status bar kernel %d, %d+%d box passes dropped)", km, ko, nres, nsav);
   return 1;
 }
