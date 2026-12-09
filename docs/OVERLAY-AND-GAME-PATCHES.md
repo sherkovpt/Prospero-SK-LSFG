@@ -187,7 +187,5 @@ payload has placed its code.
 ## Known limitations
 
 - Tested on one base PS5 only (firmware 13.60, GTA VI 01.002.001).
-- In HDR the panel and counter colours are written into the PQ-encoded frame unchanged, so they look
-  brighter than in SDR. Text stays readable.
 - The menu is drawn by passes that the private pack contains. A pack from a converter that left
   those passes out would show no panel; the v0.9 converter keeps them.

@@ -1,5 +1,7 @@
 #!/bin/bash
-# LPZ Framegen - release build in one step (bash: Linux, WSL or Git Bash on Windows).
+# Core payload build (bash: Linux, WSL or Git Bash on Windows), inherited from LPZ Framegen.
+# For Prospero-SK-LSFG run build_prospero_sk_lsfg.sh: it sets the feature flags, calls this script and copies
+# build/lpz_framegen.elf to install/payload/prospero-sk-lsfg.elf.
 #
 #   PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk ./build.sh            -> build/lpz_framegen.elf
 #

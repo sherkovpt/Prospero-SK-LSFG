@@ -47,25 +47,7 @@
 - **LSFG starts sooner** after loading into the game.
 - **XML patches page:** full descriptions, and a warning when two patches should not be on together.
 
-### v0.1.3 · 8 December 2026
-
-- **Notifications now show the Prospero-SK-LSFG icon.**
-
-### v0.1.2 · 8 December 2026
-
-- **New name: Prospero-SK-LSFG.** The menu and PS5 notifications show the new name, and the payload
-  file is now `prospero-sk-lsfg.elf`. Your settings and `lossless.pack` stay as they are.
-
-### v0.1.1 · 8 December 2026
-
-- **Frame generation starts sooner after you load into the game**, up to about 45 seconds sooner.
-
-### v0.1.0 · 8 December 2026
-
-- First stable release: in-game menu, frame rates 30 / 60, 40 / 80 and 50 / 100, FPS lock, status bar,
-  settings saved at once, and PS Patch System XML patches.
-
-All versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
+Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
 ## Features
 

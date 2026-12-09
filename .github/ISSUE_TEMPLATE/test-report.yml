@@ -1,12 +1,12 @@
 name: Test report
-description: Tried gk-lpz on your console? Tell me how it went (it worked or it didn't).
+description: Tried Prospero-SK-LSFG on your console? Tell me how it went (it worked or it didn't).
 title: "[Test] "
 labels: ["test report"]
 body:
   - type: markdown
     attributes:
       value: |
-        gk-lpz v0.6 has been tested on one base PS5, GTA VI PPSA38500 v01.002.001, with SDR and 120 Hz VRR. Reports from other setups help identify compatibility limits.
+        Prospero-SK-LSFG has been tested on one base PS5, firmware 13.60, GTA VI PPSA38500 v01.002.001, at 4K 120 Hz VRR. Reports from other setups help identify compatibility limits.
         Reports where it **worked** are just as useful as the ones where it didn't.
 
   - type: dropdown
@@ -38,10 +38,11 @@ body:
       required: true
 
   - type: input
-    id: lpz
+    id: version
     attributes:
-      label: gk-lpz version
-      placeholder: "e.g. v0.6"
+      label: Prospero-SK-LSFG version
+      description: Shown in the start-up notification and at the top of the menu.
+      placeholder: "e.g. v0.1.6"
     validations:
       required: true
 
@@ -51,7 +52,29 @@ body:
       label: HDR
       options:
         - "Off"
+        - "Always On"
+        - "On When Supported"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: rate
+    attributes:
+      label: Frame rate (real / shown)
+      options:
+        - "30 / 60"
+        - "40 / 80"
+        - "50 / 100"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: charfix
+    attributes:
+      label: Character fix
+      options:
         - "On"
+        - "Off"
     validations:
       required: true
 
@@ -59,14 +82,21 @@ body:
     id: display
     attributes:
       label: Display mode
-      placeholder: "e.g. 4K 120 Hz VRR, SDR"
+      placeholder: "e.g. 4K 120 Hz VRR"
+
+  - type: textarea
+    id: patches
+    attributes:
+      label: Game patches turned on
+      description: Built-in patches (weather fix, motion blur, graphics) and any PS Patch System XML files you added.
+      placeholder: "e.g. weather fix, motion blur off; no XML files"
 
   - type: input
     id: others
     attributes:
-      label: Other payloads or patches loaded
-      description: Anything besides kstuff and elfldr (FPS unlockers, 120 Hz patches, etc.).
-      placeholder: "e.g. none / VI-Patch 1.6"
+      label: Other payloads loaded
+      description: Anything besides the jailbreak and the payload loader (FPS unlockers, PS Patch System, other frame generation, etc.).
+      placeholder: "e.g. none"
 
   - type: dropdown
     id: result
@@ -84,15 +114,15 @@ body:
     id: what
     attributes:
       label: What happened
-      description: Notifications you saw, where the image looked wrong (car, HUD, aiming...), what you were doing. A short clip or screenshot helps a lot.
+      description: Notifications you saw, where the image looked wrong (player, car, HUD, aiming...), what you were doing. A short clip or screenshot helps a lot.
     validations:
       required: true
 
   - type: textarea
     id: logs
     attributes:
-      label: Log files
+      label: Log and settings files
       description: |
-        If it didn't work, attach these files from your PS5 (copy them with FTP, e.g. FileZilla on port 2121):
-        `/data/lpz/auto.txt`, `/data/lpz/boot3.txt` and `/data/lpz/mihawk.txt`.
-        Drag the files into this box.
+        If it didn't work, attach these files from your PS5 (copy them with Web File Manager or FTP):
+        `/data/lpz/auto.txt`, `/data/lpz/boot3.txt`, `/data/lpz/mihawk.txt`, `/data/lpz/gk-menu.txt` and `/data/lpz/gk-patches.txt`.
+        Drag the files into this box. Never attach your `lossless.pack`.
