@@ -287,12 +287,22 @@ static uint32_t *sh(uint32_t *at, uint32_t reg, int n, const uint32_t *v) {
 /* espera tudo antes terminar: RELEASE_MEM (flush) grava val, WAIT_REG_MEM espera val.
  * Os valores sobem ao longo da lista (0x1000, 0x1001...), entao um valor antigo nunca
  * satisfaz a espera, nem de um quadro para o outro. (forma ja provada no gen60/interp) */
-static uint32_t *barrier(uint32_t *at, uint64_t mk, uint32_t val) {
-  at[0] = 0xc0000000u | (6u << 16) | (0x49u << 8); at[1] = (0x30cu << 12) | (5u << 8) | 20u;
+static uint32_t *barrier_gcr(uint32_t *at, uint64_t mk, uint32_t val, uint32_t gcr) {
+  at[0] = 0xc0000000u | (6u << 16) | (0x49u << 8); at[1] = (gcr << 12) | (5u << 8) | 20u;
   at[2] = 0x20000000u; at[3] = (uint32_t)mk; at[4] = (uint32_t)(mk >> 32); at[5] = val; at[6] = 0; at[7] = 0; at += 8;
   at[0] = 0xc0053c00u; at[1] = 3u | (1u << 4); at[2] = (uint32_t)mk; at[3] = (uint32_t)(mk >> 32); at[4] = val; at[5] = 0xffffffffu; at[6] = 4;
   return at + 7;
 }
+/* RELEASE_MEM's GCR_CNTL: 0x30c = GLV_INV | GL1_INV | GL2_INV | GL2_WB, the whole L2 written back and emptied */
+static uint32_t *barrier(uint32_t *at, uint64_t mk, uint32_t val) { return barrier_gcr(at, mk, val, 0x30cu); }
+/* Between the passes of one list (lsfg_build.h lp_emit): the same wait for the pass before, but only the per-CU vector
+ * caches and GL1 invalidated (0x00c), not the L2. Every GPU access goes through the one L2, so a pass sees what the one
+ * before it wrote; only the display and the CPU need the L2 written back, and the full barrier at the start and the end of
+ * every list does that. The full write-back after each of the ~110 passes sent every pass's reads to memory.
+ * /data/lpz/switches/heavy-barriers (read at load): the full barrier after every pass, as before. */
+#define GK_HEAVY_BAR_FLAG "/data/lpz/switches/heavy-barriers"
+static int g_light_bar;
+static uint32_t *barrier_pass(uint32_t *at, uint64_t mk, uint32_t val) { return barrier_gcr(at, mk, val, g_light_bar ? 0x00cu : 0x30cu); }
 static uint32_t *g_push_at;   /* onde os push constants do ultimo passe foram escritos */
 static uint32_t *emit_pass(uint32_t *at, int pi, uint64_t table, uint64_t mk, uint32_t val) {
   const struct mp_pass *p = &MP_PASSES[pi];
@@ -614,6 +624,9 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   memset(s->slot_words, 0, sizeof s->slot_words); memset(s->slot_ov, 0, sizeof s->slot_ov); memset(s->slot_rc, 0, sizeof s->slot_rc);
   memset(s->slot_cap, 0, sizeof s->slot_cap);
   g_prof_on = access(GK_PROF_FLAG, F_OK) == 0; g_prof_n = 0;
+  g_light_bar = access(GK_HEAVY_BAR_FLAG, F_OK) != 0;
+  fprintf(f, "barriers between passes: %s\n", g_light_bar ? "light (no L2 write-back; full barrier at each list's start and end)"
+                                                         : "full (" GK_HEAVY_BAR_FLAG ")");
   for (int k = 0; k < 2; k++) {
     uint32_t ovn;
     for (int h = 0; h < LP_NVAR; h++) {

@@ -292,7 +292,7 @@ static uint32_t *lp_emit(uint32_t *at, const struct lp_pass *p, uint64_t table, 
   at[0] = 0xc0000000u | (3u << 16) | (0x15u << 8);
   at[1] = p->gx; at[2] = p->gy; at[3] = 1; at[4] = 0x1u | 0x40u | 0x8000u; at += 5;
   at[0] = 0xc0000000u | (0x46u << 8); at[1] = 0x407u; at += 2;
-  return barrier(at, mk, val);
+  return barrier_pass(at, mk, val);                      /* light between passes (main.c); the list ends on a full one */
 }
 /* lista de um quadro: k = buffer atual, h = variante de historico (frame % 3); solo = so contador+menu */
 /* relogio da GPU (64 bits) gravado quando o trabalho anterior termina: RELEASE_MEM com DATA_SEL = 3 */
@@ -384,6 +384,7 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
   }
   #undef LP_PROF_STAMP
   if (prof && k == 0 && h == 0) g_prof_n = pj;
+  if (g_light_bar) at = barrier(at, mk, val++);         /* full: the L2 written back for the display and the CPU */
   if (!solo) at = gpu_ts(at, mk + 0x210);              /* tempo: fim da nossa lista */
   if (g_lp->scr_wave && !solo) {                       /* LOAD_SH_REG: devolve o valor do jogo */
     at[0] = 0xc0035f00u; at[1] = (uint32_t)save; at[2] = (uint32_t)(save >> 32); at[3] = (0xb860u - 0xb000u) >> 2; at[4] = 1; at += 5;
@@ -478,6 +479,7 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
   }
   #undef TBL
   #undef TBL4
+  if (g_light_bar) at = barrier(at, mk, val++);         /* full: the L2 written back for the display and the CPU */
   at = gpu_ts(at, mk + 0x210);
   if (g_lp->scr_wave) { at[0] = 0xc0035f00u; at[1] = (uint32_t)save; at[2] = (uint32_t)(save >> 32); at[3] = (0xb860u - 0xb000u) >> 2; at[4] = 1; at += 5; }
   return (uint32_t)(at - w);
