@@ -2,8 +2,8 @@
 
 Prospero-SK-LSFG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
-- an **in-game overlay menu** in a sunset-neon theme and a thin **status bar** across the top of the
-  screen (after onionHEN's monitor bar), drawn into the game's frame (see [Theme](#theme));
+- an **in-game overlay menu** in a sunset-neon theme and a small see-through **status bar** at the top
+  centre of the screen, drawn into the game's frame (see [Theme](#theme));
 - a **frame-rate target** (30, 40 or 50 real FPS) and an **FPS lock** that holds the game at it;
 - **switchable built-in game patches**;
 - the player's own **game patches in the PS Patch System's XML format**, applied by this payload
@@ -79,10 +79,15 @@ At load, mihawk appends their code after the pack's code and points the pack's `
 kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
 
 - The panel keeps the bindings and the 1472×1088 box of the pack's menu.
-- The bar is opaque and is drawn over the whole strip in every frame, real and generated. The pack's
-  save/restore of the old counter box is dropped: it repainted the frame on screen while the next was
-  generated, and the bar blinked when the scan-out reached the top rows during that time.
-- The status bar is an 80-pixel strip across the top of the 4K frame:
+- The bar is drawn in every frame, real and generated. The pack's save/restore of the old counter box
+  is dropped: it repainted the frame on screen while the next was generated, and the bar blinked when
+  the scan-out reached the top rows during that time. A generated frame therefore already holds the
+  bar of the real frames it comes from and gets it drawn again, so every step of the bar gives the same
+  pixel whether it is drawn once or twice: the see-through background caps the game's brightness
+  instead of blending with it, and the text is drawn with a max. It looks the same in real and
+  generated frames and does not flicker.
+- The status bar is a 48-pixel pill at the top centre of the 4K frame, as wide as its text, with rounded
+  bottom corners and a thin neon rim:
   `GAME 40.1 FPS | LSFG 80.2 FPS | TARGET 40 + | RES 50% | CPU 62°C 35% | GPU 58°C | RAM 4.1 GB`.
   mihawk writes the text once a second. CPU temperature comes from `sceKernelGetCpuTemperature`. GPU
   is the SoC sensor (`sceKernelGetSocSensorTemperature(0)`): the GPU is on that chip, and a payload has

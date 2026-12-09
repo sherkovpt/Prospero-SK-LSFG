@@ -29,6 +29,12 @@
 
 ## What's new
 
+### v0.1.6 · 9 December 2026
+
+- **Character fix works through explosions, fire and smoke:** the player's head no longer cuts there.
+- **Lighter:** the character fix costs less GPU time, and none at all when it is off.
+- **Smaller status bar:** a small see-through bar at the top centre that no longer covers the health bar.
+
 ### v0.1.5 · 9 December 2026
 
 - **Character fix:** no more cuts and flicker on the player's head and hair in generated frames when
@@ -69,7 +75,7 @@ All versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/rele
 | 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion. |
 | 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches. Changes are saved at once. |
 | ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
-| 📊 **Status bar** | A thin strip across the top: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
+| 📊 **Status bar** | A small see-through bar at the top centre: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
 | 🧩 **Game patches** | The built-in ones (weather fix, motion blur, graphics) and your own **PS Patch System XML** files, applied at launch. The PS Patch System itself is not needed. |
 | 🌈 **HDR and SDR** | The display format is picked from the game's buffers, for PS5 HDR Off or Always On. |
 
