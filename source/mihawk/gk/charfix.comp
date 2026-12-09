@@ -1,5 +1,6 @@
 #version 450
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
 // Character fix (Prospero-SK-LSFG v0.1.6): after LSFG has written the generated frame, the player is taken from the
 // real frame inside her outline and the pixels LSFG invented around her head are replaced. LSFG works from colour alone;
 // on her head and hair its guess flips from one generated frame to the next (cuts, flicker) when the camera turns.
@@ -17,19 +18,28 @@
 // Seven passes, one source (-DPASS=n), all with push constants {EW, EH} = the game texture size:
 //   0 clear  the per-frame values e[0..11]
 //   1 ext    drawn area, depth content of both candidates, the largest vector; one 8x8 render block per invocation
-//   2 mask   her reference depth (e[8]); per 8x8 render block: something that near (MASK first half)
-//   3 grow   that mask grown by 6 blocks (48 render px: her outline moves between frames) (MASK second half)
+//   2 mask   her reference depth (e[8]); per 8x8 render block inside the centre window: something that near (MASK first
+//            half). The window (e[26..29], from the injector) keeps the walls, cars and people at her distance at the sides
+//            of the screen out of the mask: without it the grown mask covered 30-50 % of the screen (v0.1.7-test2's log)
+//   3 grow   that mask grown by 6 blocks (48 render px: her outline moves between frames) (MASK second half), and the
+//            box around the grown mask (e[20..23], in blocks) with its block count (e[24])
 //   4 rec    two records per render pixel inside the grown mask: hers (her vector at the nearest point around, upright
 //            with far background close by, how much of the 3x3 around is her) and the head fix's (its depth and vector
 //            tests, once per render pixel)
 //   5 fix    the generated frame at t = 1/2: her pixels from B, then the head fix's colour tests around her
 //   6 save   this frame's depth inside the grown mask -> PD as half floats (A's depth for the next frame)
+// Passes 4-6 work inside the box only: a fixed number of 8x8 groups (NG_REC, NG_FIX, NG_SAVE, one row: gk_charfix.h
+// dispatches the same counts) walk its tiles, so with nobody near the centre (an empty box) they end at once instead of
+// launching a group for every tile of the screen. Their group is gl_GlobalInvocationID.x / 8: the dispatch gives the
+// shaders no group count or local index of their own (see pass 0).
 // Off in the menu (e[15] = 0) every pass returns at once.
 // EXTB (64 uints): 0/1 drawn width/height, 3 moving samples, 4/5 depth content of the chosen/other candidate, 8 her
 // reference depth (float bits), 9 samples with a broken vector (NaN or over 400 px), 10 of them NaN / infinite, 11 of them
 // in the middle of the screen (6 the samples there), 7 the largest finite vector in px, 16/17/18 the sum of the good
 // vectors (1/4 px, two's complement) and their count; from the injector 12/13 the render size of the dynamic
-// resolution (DRS40, logged only), 14 debug, 15 on; 32 PD holds a frame, 33 its size.
+// resolution (DRS40, logged only), 14 debug, 15 on; 20/21 the box's first block x/y, 22/23 one past its last (an empty
+// box: 20 > 22), 24 the grown mask's blocks; from the injector 26/27 the centre window's left/right edge and 28/29 its
+// top/bottom edge, in 1/1000 of the texture (27 = 0: no window, the whole texture); 32 PD holds a frame, 33 its size.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(push_constant) uniform Params { int EW, EH; } pc;
 const float T = 0.5;
@@ -38,6 +48,9 @@ const int MAXW = 2304, MAXH = 1296, FW = 1920, FH = 1080;   // FWxFH: the larges
 const uint MBW = 288u, MBH = 162u, MN = MBW * MBH, RS = 1920u;   // block grid; render-pixel stride of REC and PD
 const uint E_REF = 8u, E_BAD = 9u, E_DBG = 14u, E_ON = 15u, E_PD = 32u, E_PDSZ = 33u;
 const int GROW = 6;
+const uint E_BX0 = 20u, E_BY0 = 21u, E_BX1 = 22u, E_BY1 = 23u, E_BN = 24u;
+const uint E_WX0 = 26u, E_WX1 = 27u, E_WY0 = 28u, E_WY1 = 29u;   // gk_charfix.h GK_CF_E_WIN
+const uint NG_REC = 512u, NG_FIX = 1024u, NG_SAVE = 256u;   // gk_charfix.h GK_CF_NG_REC / _FIX / _SAVE
 const uint G_OK = 1u << 24;                      // the record's point is upright, with far background close by
 const uint H_EDGE = 1u << 24, H_COK = 1u << 25, H_POK = 1u << 26, H_FLIP = 1u << 27;   // the head record (pass 4)
 bool size_ok() { return pc.EW > 0 && pc.EH > 0 && pc.EW <= MAXW && pc.EH <= MAXH; }
@@ -54,7 +67,8 @@ layout(std430, binding = 0) buffer EXTB { uint e[]; } ext;
 void main() {
 	uvec2 i = gl_GlobalInvocationID.xy;          // one group of 8x8: index y*8+x (not the local index: needs TG_SIZE)
 	uint j = i.y * 8u + i.x;
-	if ((j < 12u || (j >= 16u && j < 19u)) && pc.EW >= 0) ext.e[j] = 0u;
+	if ((j < 12u || (j >= 16u && j < 19u) || (j >= 22u && j <= 24u)) && pc.EW >= 0) ext.e[j] = 0u;
+	if ((j == E_BX0 || j == E_BY0) && pc.EW >= 0) ext.e[j] = 0xffffffffu;   // empty box: min starts high, max at 0
 }
 
 #elif PASS == 1 // ---------------- drawn area, depth content, the largest vector ----------------
@@ -117,7 +131,12 @@ void main() {
 		// something that near AND upright (the point a little lower on the screen is not much nearer): the floor in front of
 		// the camera is nearer than her but not upright, and kept the passes below busy over the lower half of the screen
 		int dy = max(RH * 3 / 100, 8);
-		if (dref > 0.0 && int(b.x) * 8 < RW && int(b.y) * 8 < RH)
+		// the centre window, tested at the block's centre (no window: e[27] = 0)
+		uint cx = b.x * 8u + 4u, cy = b.y * 8u + 4u;
+		bool win = ext.e[E_WX1] == 0u ||
+		           (cx * 1000u >= ext.e[E_WX0] * uint(RW) && cx * 1000u < ext.e[E_WX1] * uint(RW) &&
+		            cy * 1000u >= ext.e[E_WY0] * uint(RH) && cy * 1000u < ext.e[E_WY1] * uint(RH));
+		if (dref > 0.0 && win && int(b.x) * 8 < RW && int(b.y) * 8 < RH)
 			for (int j = 0; j < 16 && near_ == 0u; j++) {
 				ivec2 q = min(ivec2(b * 8u) + ivec2((j & 3) * 2 + 1, (j >> 2) * 2 + 1), lm);
 				float d = texelFetch(dpt, q, 0).x;
@@ -127,14 +146,14 @@ void main() {
 	msk.m[b.y * MBW + b.x] = near_;
 }
 
-#elif PASS == 3 // ---------------- grow the mask ----------------
-layout(std430, binding = 0) readonly buffer EXTB { uint e[]; } ext;
+#elif PASS == 3 // ---------------- grow the mask, and the box around it ----------------
+layout(std430, binding = 0) buffer EXTB { uint e[]; } ext;
 layout(std430, binding = 1) buffer MASK { uint m[]; } msk;
 void main() {
 	if (ext.e[E_ON] == 0u) return;
 	ivec2 b = ivec2(gl_GlobalInvocationID.xy);
 	if (b.x >= int(MBW) || b.y >= int(MBH)) return;
-	uint any_ = 0u;
+	uint any_ = 0u, in_ = 0u;
 	if (ext.e[E_ON] != 0u && fix_size()) {
 		ivec2 bl = ivec2((pc.EW + 7) / 8 - 1, (pc.EH + 7) / 8 - 1);
 		for (int y = -GROW; y <= GROW && any_ == 0u; y++)
@@ -142,8 +161,18 @@ void main() {
 				ivec2 q = clamp(b + ivec2(x, y), ivec2(0), bl);
 				any_ = msk.m[uint(q.y) * MBW + uint(q.x)];
 			}
+		in_ = any_ != 0u && b.x <= bl.x && b.y <= bl.y ? 1u : 0u;   // past the texture's edge: no pixel there to fix
 	}
 	msk.m[MN + uint(b.y) * MBW + uint(b.x)] = any_;
+	// the box: reduced across the subgroup first, then one atomic of each kind per subgroup
+	uint n = subgroupAdd(in_);
+	uint x0 = subgroupMin(in_ != 0u ? uint(b.x) : 0xffffffffu), y0 = subgroupMin(in_ != 0u ? uint(b.y) : 0xffffffffu);
+	uint x1 = subgroupMax(in_ != 0u ? uint(b.x) + 1u : 0u), y1 = subgroupMax(in_ != 0u ? uint(b.y) + 1u : 0u);
+	if (subgroupElect() && n > 0u) {
+		atomicMin(ext.e[E_BX0], x0); atomicMin(ext.e[E_BY0], y0);
+		atomicMax(ext.e[E_BX1], x1); atomicMax(ext.e[E_BY1], y1);
+		atomicAdd(ext.e[E_BN], n);
+	}
 }
 
 #elif PASS == 4 // ---------------- two records per render pixel inside the grown mask ----------------
@@ -234,9 +263,7 @@ uint head_rec(ivec2 q0, bool pd_ok) {
 	ivec2 v = clamp(ivec2(round(mh * 8.0)) + 2048, ivec2(0), ivec2(4095));
 	return uint(v.x) | (uint(v.y) << 12) | H_EDGE | (c_ok ? H_COK : 0u) | (p_ok ? H_POK : 0u) | (flip ? H_FLIP : 0u);
 }
-void main() {
-	if (ext.e[E_ON] == 0u || !fix_size()) return;
-	ivec2 q0 = ivec2(gl_GlobalInvocationID.xy);
+void rec_px(ivec2 q0) {
 	if (q0.x >= pc.EW || q0.y >= pc.EH) return;
 	if (msk.m[MN + uint(q0.y >> 3) * MBW + uint(q0.x >> 3)] == 0u) return;   // outside the grown mask: never read
 	LM = ivec2(pc.EW - 1, pc.EH - 1);
@@ -279,6 +306,15 @@ void main() {
 	bool full = (rc & G_OK) != 0u && (rc >> 25) >= 127u;
 	bool pd_ok = ext.e[E_PD] == 1u && ext.e[E_PDSZ] == (uint(pc.EW) | (uint(pc.EH) << 16));
 	rec.r[uint(q0.y) * RS + uint(q0.x)] = uvec2(rc, full ? 0u : head_rec(q0, pd_ok));
+}
+void main() {
+	if (ext.e[E_ON] == 0u || !fix_size()) return;
+	uint bx0 = ext.e[E_BX0], by0 = ext.e[E_BY0], bx1 = ext.e[E_BX1], by1 = ext.e[E_BY1];
+	if (bx1 <= bx0 || by1 <= by0) return;        // nobody near the centre: nothing to record
+	uint bw = bx1 - bx0, nt = bw * (by1 - by0);  // one 8x8 render block a tile
+	uvec2 l = uvec2(gl_GlobalInvocationID.x & 7u, gl_GlobalInvocationID.y);
+	for (uint t = gl_GlobalInvocationID.x >> 3; t < nt; t += NG_REC)
+		rec_px(ivec2(uvec2(bx0 + t % bw, by0 + t / bw) * 8u + l));
 }
 
 #elif PASS == 5 // ---------------- the generated frame ----------------
@@ -339,17 +375,10 @@ bool head_fix(ivec2 o, vec2 r, uint hr, vec3 G, out vec3 res) {
 	if (c_ok && p_ok && (hr & H_FLIP) != 0u) res = (cs + ps) * 0.5;   // on a depth edge in B: half of each
 	return true;
 }
-void main() {
-	ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+void fix_px(ivec2 o) {
 	if (o.x >= 3840 || o.y >= 2160) return;
-	if (ext.e[E_ON] == 0u || !fix_size()) return;
-	if (!vectors_ok()) return;                   // a camera cut, a menu or broken vectors: LSFG's frame as it is
-	float dref = uintBitsToFloat(ext.e[E_REF]);
-	if (!(dref > 0.0)) return;
 	// never over the compass bar: the HUD has no depth of its own (ps5-mvfg: its letters slid along with a wall behind)
 	if (o.x >= 1320 && o.x < 2520 && o.y >= 30 && o.y < 170) return;
-	LM = ivec2(pc.EW - 1, pc.EH - 1);
-	SC = OS / vec2(pc.EW, pc.EH);
 	vec2 r = (vec2(o) + 0.5) / SC - 0.5;         // render coordinates
 	ivec2 ri = clamp(ivec2(round(r)), ivec2(0), LM);
 	if (!in_mask(ri)) return;
@@ -364,6 +393,24 @@ void main() {
 	if (ext.e[E_DBG] != 0u && G != gen.rgb) G = mix(G, a > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 1.0), 0.35);
 	if (a > 0.0 || G != gen.rgb) imageStore(outi, o, vec4(G, gen.a));
 }
+void main() {
+	if (ext.e[E_ON] == 0u || !fix_size()) return;
+	if (!vectors_ok()) return;                   // a camera cut, a menu or broken vectors: LSFG's frame as it is
+	float dref = uintBitsToFloat(ext.e[E_REF]);
+	if (!(dref > 0.0)) return;
+	uint bx0 = ext.e[E_BX0], by0 = ext.e[E_BY0], bx1 = ext.e[E_BX1], by1 = ext.e[E_BY1];
+	if (bx1 <= bx0 || by1 <= by0) return;        // nobody near the centre: LSFG's frame as it is
+	LM = ivec2(pc.EW - 1, pc.EH - 1);
+	SC = OS / vec2(pc.EW, pc.EH);
+	// the box in display pixels, a pixel wider on each side (fix_px rounds to the nearest render pixel)
+	ivec2 o0 = max(ivec2(floor((vec2(uvec2(bx0, by0) * 8u) - 1.0) * SC)), ivec2(0));
+	ivec2 o1 = min(ivec2(ceil((vec2(uvec2(bx1, by1) * 8u) + 1.0) * SC)), ivec2(3840, 2160));
+	if (o1.x <= o0.x || o1.y <= o0.y) return;
+	uint tw = uint(o1.x - o0.x + 7) / 8u, nt = tw * (uint(o1.y - o0.y + 7) / 8u);
+	ivec2 l = ivec2(gl_GlobalInvocationID.x & 7u, gl_GlobalInvocationID.y);
+	for (uint t = gl_GlobalInvocationID.x >> 3; t < nt; t += NG_FIX)
+		fix_px(o0 + ivec2(int(t % tw), int(t / tw)) * 8 + l);
+}
 
 #else // PASS == 6 ---------------- save this frame's depth for the next (half floats, two pixels a uint) ----------------
 // fix4: only inside the grown mask (the head fix reads A's depth only there, where her outline was a frame ago)
@@ -371,13 +418,20 @@ layout(binding = 0) uniform texture2D dpt;
 layout(std430, binding = 1) buffer EXTB { uint e[]; } ext;
 layout(std430, binding = 2) readonly buffer MASK { uint m[]; } msk;
 layout(std430, binding = 3) writeonly buffer PD { uint d[]; } pd;
-void main() {
-	if (ext.e[E_ON] == 0u || !fix_size()) return;
-	ivec2 q = ivec2(gl_GlobalInvocationID.xy) * ivec2(2, 1);
+void save_px(ivec2 q) {
 	if (q.x >= pc.EW || q.y >= pc.EH) return;
-	if (q.x == 0 && q.y == 0) { ext.e[E_PD] = 1u; ext.e[E_PDSZ] = uint(pc.EW) | (uint(pc.EH) << 16); }
 	if (msk.m[MN + uint(q.y >> 3) * MBW + uint(q.x >> 3)] == 0u) return;
 	float d1 = q.x + 1 < pc.EW ? texelFetch(dpt, q + ivec2(1, 0), 0).x : 0.0;
 	pd.d[(uint(q.y) * RS + uint(q.x)) >> 1] = packHalf2x16(vec2(texelFetch(dpt, q, 0).x, d1));
+}
+void main() {
+	if (ext.e[E_ON] == 0u || !fix_size()) return;
+	if (gl_GlobalInvocationID.x == 0u && gl_GlobalInvocationID.y == 0u) { ext.e[E_PD] = 1u; ext.e[E_PDSZ] = uint(pc.EW) | (uint(pc.EH) << 16); }
+	uint bx0 = ext.e[E_BX0], by0 = ext.e[E_BY0], bx1 = ext.e[E_BX1], by1 = ext.e[E_BY1];
+	if (bx1 <= bx0 || by1 <= by0) return;
+	uint tw = (bx1 - bx0 + 1u) / 2u, nt = tw * (by1 - by0);   // a tile: 16x8 render px (two blocks wide)
+	ivec2 l = ivec2(int(gl_GlobalInvocationID.x & 7u) * 2, int(gl_GlobalInvocationID.y));
+	for (uint t = gl_GlobalInvocationID.x >> 3; t < nt; t += NG_SAVE)
+		save_px(ivec2(int(bx0 * 8u + (t % tw) * 16u), int((by0 + t / tw) * 8u)) + l);
 }
 #endif

@@ -20,10 +20,20 @@
 #include "gk_charfix_kernels.h"
 
 #define GK_CF_DEBUG_FLAG "/data/lpz/switches/charfix-debug"   /* tints what the fix changed: green her, magenta around */
+/* the centre window the mask looks for her in (charfix.comp pass 2), in 1/1000 of the screen: a text file with
+ * "left right top bottom", e.g. "250 750 0 1000"; "0 1000 0 1000" is the whole screen (as v0.1.6). Read at every push. */
+#define GK_CF_WIN_FILE "/data/lpz/switches/charfix-window"
+#define GK_CF_WIN_DEFAULT {250, 750, 0, 1000}
+#define GK_CF_E_WIN 26                                           /* e[26..29] */
 #define GK_CF_NPASS 7
 #define GK_CF_E_RW 12
 #define GK_CF_E_DBG 14
 #define GK_CF_E_ON 15
+/* passes 4-6 (records, fix, save) walk the box around the grown mask with this many 8x8 groups in one row
+ * (charfix.comp NG_REC, NG_FIX, NG_SAVE): with nobody near the centre the box is empty and they end at once */
+#define GK_CF_NG_REC 512
+#define GK_CF_NG_FIX 1024
+#define GK_CF_NG_SAVE 256
 static struct lp_kernel g_cf_kernels[256];
 static struct lp_image *g_cf_images;
 static struct lp_pass *g_cf_passes;
@@ -114,7 +124,7 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
   const int16_t E = (int16_t)ie, M = (int16_t)im, R = (int16_t)ir, P = (int16_t)ip;
   const int16_t r_clear[] = {E}, r_ext[] = {-20, -21, -26, E}, r_mask[] = {-21, E, M}, r_grow[] = {E, M},
                 r_rec[] = {-20, -21, E, M, R, P}, r_fix[] = {2, -1, -2, E, M, R, -3}, r_save[] = {-21, E, M, P};   /* fix: sampler 2 = bilinear, clamped */
-  const uint16_t BX = (288 + 7) / 8, BY = (162 + 7) / 8, PX = 1920 / 8, PY = 1080 / 8;
+  const uint16_t BX = (288 + 7) / 8, BY = (162 + 7) / 8;
   uint32_t q = 0;
   for (uint32_t i = 0; i < lp->npasses; i++) {
     passes[q++] = lp->passes[i];
@@ -123,9 +133,9 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
     gk_cf_pass(&passes[q++], k0 + 1, BX, BY, "TTTB", r_ext);   /* one 8x8 render block per invocation */
     gk_cf_pass(&passes[q++], k0 + 2, BX, BY, "TBB", r_mask);
     gk_cf_pass(&passes[q++], k0 + 3, BX, BY, "BB", r_grow);
-    gk_cf_pass(&passes[q++], k0 + 4, PX, PY, "TTBBBB", r_rec);  /* one render pixel per invocation */
-    gk_cf_pass(&passes[q++], k0 + 5, 3840 / 8, 2160 / 8, "PTTBBBI", r_fix);
-    gk_cf_pass(&passes[q++], k0 + 6, PX / 2, PY, "TBBB", r_save);   /* two pixels per invocation */
+    gk_cf_pass(&passes[q++], k0 + 4, GK_CF_NG_REC, 1, "TTBBBB", r_rec);    /* the box: one render pixel per invocation */
+    gk_cf_pass(&passes[q++], k0 + 5, GK_CF_NG_FIX, 1, "PTTBBBI", r_fix);   /* the box in display pixels */
+    gk_cf_pass(&passes[q++], k0 + 6, GK_CF_NG_SAVE, 1, "TBBB", r_save);    /* the box: two pixels per invocation */
   }
   free(g_cf_code); free(g_cf_hip); free(g_cf_images); free(g_cf_passes);
   g_cf_code = code; g_cf_hip = hip; g_cf_images = images; g_cf_passes = passes;

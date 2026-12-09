@@ -130,6 +130,7 @@ static void notify(const char *msg) {
 }
 #include "menu_logic.h"
 static int g_cf_on = 1, g_cf_avail, g_cf_dirty;   /* dirty: switched in the menu, the lists are rebuilt with / without its passes */
+static int g_bar_dirty;                          /* status bar switched in the menu: lists rebuilt with / without its passes */
 static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
@@ -554,10 +555,12 @@ static int ext_fits(const struct lp_pipe *p) {
   int p60 = p == &LH50 || p == &LG50 || p == &MG || p == &MGV;
   return g_ext_w[0] <= (p60 ? 2304u : 2580u) && g_ext_h[0] <= (p60 ? 1296u : 1452u);
 }
+static uint32_t g_cf_win[4];   /* the character fix's centre window last pushed (logged with the fix's state) */
 #ifdef GK_CHARFIX
 /* the character fix's values in EXTB (gk/gk_charfix.h), read by the passes every frame: e[12], e[13] the render size of
  * the dynamic resolution (the game draws into the top-left corner of its targets below 50%; 0 = measure it), e[14]
- * debug tint, e[15] on. Pushed after the upload, on the menu switch and on each DRS40 step. */
+ * debug tint, e[15] on; e[26..29] the centre window (GK_CF_WIN_FILE). Pushed after the upload, on the menu switch and on
+ * each DRS40 step. */
 static void gk_cf_push(pid_t pid) {
   if (!g_lp || !g_lp->cf || g_cf_extb < 0 || !g_va) return;
   uint32_t v[4] = {0, 0, access(GK_CF_DEBUG_FLAG, F_OK) == 0, (uint32_t)g_cf_on};
@@ -567,6 +570,17 @@ static void gk_cf_push(pid_t pid) {
   if (sc > 0.2f && sc <= 1.0f) { v[0] = (uint32_t)(3840.0f * sc + 0.5f); v[1] = (uint32_t)(2160.0f * sc + 0.5f); }
 #endif
   kernel_proc_copyin(pid, v, lp_img_addr(g_cf_extb) + 4 * GK_CF_E_RW, sizeof v);
+  /* the centre window (GK_CF_WIN_FILE): four numbers in 1/1000, left < right, top < bottom; anything else: the default */
+  uint32_t w[4] = GK_CF_WIN_DEFAULT;
+  FILE *wf = fopen(GK_CF_WIN_FILE, "r");
+  if (wf) {
+    unsigned a[4];
+    if (fscanf(wf, "%u %u %u %u", &a[0], &a[1], &a[2], &a[3]) == 4 && a[0] < a[1] && a[1] <= 1000 && a[2] < a[3] && a[3] <= 1000)
+      for (int i = 0; i < 4; i++) w[i] = a[i];
+    fclose(wf);
+  }
+  memcpy(g_cf_win, w, sizeof w);
+  kernel_proc_copyin(pid, w, lp_img_addr(g_cf_extb) + 4 * GK_CF_E_WIN, sizeof w);
 }
 #else
 static void gk_cf_push(pid_t pid) { (void)pid; }
@@ -599,6 +613,7 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   memset(s->slot_words, 0, sizeof s->slot_words); memset(s->slot_ov, 0, sizeof s->slot_ov); memset(s->slot_rc, 0, sizeof s->slot_rc);
   memset(s->slot_cap, 0, sizeof s->slot_cap);
+  g_prof_on = access(GK_PROF_FLAG, F_OK) == 0; g_prof_n = 0;
   for (int k = 0; k < 2; k++) {
     uint32_t ovn;
     for (int h = 0; h < LP_NVAR; h++) {
@@ -610,6 +625,7 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   s->off_stream = g_lp->off_stream; s->off_ui = g_lp->off_ui; s->nvar = LP_NVAR; s->solo0 = 6;
   fprintf(f, "LSFG lists: %u %u %u / %u %u %u  game only %u %u words (flow %dx%d)\n", s->slot_words[0], s->slot_words[1], s->slot_words[2],
           s->slot_words[3], s->slot_words[4], s->slot_words[5], s->slot_words[6], s->slot_words[7], g_lp->flow_w, g_lp->flow_h);
+  if (g_prof_on) fprintf(f, "GPU profile on (%s): a timestamp after each of %u passes, per-pass times every 10 s\n", GK_PROF_FLAG, g_prof_n);
   int big = 0; for (int i = 0; i < 8; i++) if (s->slot_words[i] * 4 > MH_STREAM_SLOT) big = 1;
   static uint8_t zero[0x10000];
   int ok = !big &&
@@ -877,7 +893,12 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
   for (int k = 0; k < 2; k++) for (int h = 0; h < LP_NVAR; h++) for (uint32_t p = 0; p < g_lp->npasses; p++)
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   int ok = upload(pid, g_va + g_lp->off_tables, tables, tbl_bytes, f, "tabelas") == 0;
-  if (ok && (g_lp->need_ext || g_lp->cf)) {             /* o tamanho da textura do jogo vai nas listas (push) */
+#ifdef GK_MENU
+  const int dyn = g_gk_ko >= 0;                         /* the status bar's passes come and go with its switch */
+#else
+  const int dyn = 0;
+#endif
+  if (ok && (g_lp->need_ext || g_lp->cf || dyn)) {      /* o tamanho da textura do jogo vai nas listas (push) */
     for (int k = 0; k < 2; k++) {
       uint32_t ovn;
       for (int h = 0; h < LP_NVAR; h++) { int slot = k * LP_NVAR + h;
@@ -946,7 +967,76 @@ static void record(pid_t pid, FILE *f, struct mh_state *s) {
 }
 /* tempo na GPU da nossa lista (relogio da GPU gravado no comeco, antes da montagem e no fim) */
 static uint64_t g_ts_last0, g_ts_n, g_ts_sum, g_ts_max, g_ts_cmp_sum, g_ts_per_sum, g_ts_per_n, g_ts_cf_sum, g_ts_cf_n;
+/* GPU profile (lsfg_build.h GK_PROF_FLAG): per pass j the summed time since the stamp before it, over g_prof_cnt frames */
+static uint64_t g_prof_sum[GK_PROF_MAX], g_prof_cnt, g_prof_bad;
+static void gpu_prof_sample(pid_t pid, struct mh_state *s) {
+  enum { HEAD = (GK_PROF_OFF - 0x200) / 8 };              /* the gpu_ts words from 0x200, then the per-pass stamps */
+  static uint64_t b[HEAD + GK_PROF_MAX];
+  const uint32_t n = g_prof_n;
+  if (!n || n > GK_PROF_MAX) return;
+  if (kernel_proc_copyout(pid, s->va + g_lp->off_mark + 0x200, b, (HEAD + n) * 8)) return;
+  const uint64_t t0 = b[0], t1 = b[2], *t = b + HEAD;    /* start and end of the list (gpu_ts 0x200, 0x210) */
+  static uint64_t last_t0;
+  if (!t0 || t0 == last_t0 || t1 <= t0 || t1 - t0 > 100000000ULL) return;   /* the same frame as last time: skip */
+  uint64_t prev = t0;
+  for (uint32_t j = 0; j < n; j++) {                     /* one whole frame: every stamp in order inside its list */
+    if (t[j] < prev || t[j] > t1) { g_prof_bad++; return; }
+    prev = t[j];
+  }
+  prev = t0;
+  for (uint32_t j = 0; j < n; j++) { g_prof_sum[j] += t[j] - prev; prev = t[j]; }
+  g_prof_cnt++; last_t0 = t0;
+}
+static void gpu_prof_report(FILE *f) {
+  if (!g_prof_cnt) {
+    if (g_prof_bad) fprintf(f, "GPU profile: no whole frame read (%lu torn)\n", g_prof_bad);
+    g_prof_bad = 0; return;
+  }
+  const double ms = 1.0 / ((double)g_prof_cnt * 100000.0);    /* 100 MHz clock (gpu_time_report) */
+  enum { G_NET, G_GEN, G_BOX, G_CF, G_BAR, G_MENU, G_OTHER, G_N };
+  static const char *const NAME[G_N] = {"LSFG motion network", "LSFG generate", "box copies", "character fix", "status bar", "menu", "other"};
+  double grp[G_N] = {0}, tot = 0;
+  int gen = -1;                                           /* the first pass that writes the generated frame */
+  for (uint32_t i = 0; i < g_lp->npasses && gen < 0; i++) {
+    const struct lp_pass *p = &g_lp->passes[i];
+    for (int j = 0; j < p->nbind; j++) if (p->type[j] == 'I' && p->ref[j] == -3) gen = (int)i;
+  }
+  for (uint32_t j = 0; j < g_prof_n; j++) {
+    const uint32_t i = g_prof_pass[j]; const struct lp_pass *p = &g_lp->passes[i];
+    int g = G_OTHER;
+    if (g_lp->kernels[p->k].npush == 6 && p->nbind == 2) g = G_BOX;
+#ifdef GK_CHARFIX
+    else if (gk_cf_is_pass(p)) g = G_CF;
+#endif
+#ifdef GK_MENU
+    else if (g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) g = G_BAR;
+    else if (g_gk_km >= 0 && p->k == (uint32_t)g_gk_km) g = G_MENU;
+#endif
+    else if (gen >= 0 && (int)i < gen) g = G_NET;
+    else if ((int)i == gen) g = G_GEN;
+    grp[g] += g_prof_sum[j] * ms; tot += g_prof_sum[j] * ms;
+  }
+  fprintf(f, "GPU profile (%lu frames, %u passes, %.2f ms):", g_prof_cnt, g_prof_n, tot);
+  for (int g = 0; g < G_N; g++) if (grp[g] > 0) fprintf(f, "  %s %.3f", NAME[g], grp[g]);
+  fprintf(f, "\n");
+  enum { TOP = 12 };
+  uint32_t top[TOP]; int nt = 0;                          /* the slowest passes, slowest first */
+  for (uint32_t j = 0; j < g_prof_n; j++) {
+    int at;
+    if (nt < TOP) at = nt++;
+    else if (g_prof_sum[j] > g_prof_sum[top[TOP - 1]]) at = TOP - 1;
+    else continue;
+    while (at > 0 && g_prof_sum[top[at - 1]] < g_prof_sum[j]) { top[at] = top[at - 1]; at--; }
+    top[at] = j;
+  }
+  for (int r = 0; r < nt; r++) {
+    const uint32_t j = top[r], i = g_prof_pass[j]; const struct lp_pass *p = &g_lp->passes[i];
+    fprintf(f, "  #%u pass %u kernel %u groups %ux%u: %.3f ms\n", j, i, (unsigned)p->k, (unsigned)p->gx, (unsigned)p->gy, g_prof_sum[j] * ms);
+  }
+  memset(g_prof_sum, 0, sizeof g_prof_sum); g_prof_cnt = g_prof_bad = 0;
+}
 static void gpu_time_sample(pid_t pid, struct mh_state *s) {
+  if (g_prof_on) gpu_prof_sample(pid, s);
   uint64_t v[4]; if (kernel_proc_copyout(pid, s->va + g_lp->off_mark + 0x200, v, sizeof v)) return;   /* v[3]: end of the character fix */
   if (!v[0] || v[0] == g_ts_last0 || v[2] < v[0] || v[2] - v[0] > 100000000ULL) return;
   if (g_ts_last0 && v[0] > g_ts_last0 && v[0] - g_ts_last0 < 10000000ULL) { g_ts_per_sum += v[0] - g_ts_last0; g_ts_per_n++; }
@@ -956,6 +1046,7 @@ static void gpu_time_sample(pid_t pid, struct mh_state *s) {
   if (v[1] > v[0] && v[3] > v[1] && v[3] <= v[2]) { g_ts_cf_sum += v[3] - v[1]; g_ts_cf_n++; }
 }
 static void gpu_time_report(FILE *f) {
+  if (g_prof_on) gpu_prof_report(f);
   if (!g_ts_n) return;
   /* relogio: assume 100 MHz; confere pelo intervalo entre quadros (deveria dar ~33,3 ms) */
   double per = g_ts_per_n ? (double)g_ts_per_sum / g_ts_per_n / 100000.0 : 0;
@@ -1494,6 +1585,15 @@ int main(void) {
         fprintf(f, "t=%d character fix %s: lists rebuilt %s its passes ok=%d\n", t, g_cf_on ? "on" : "off", g_cf_on ? "with" : "without", r);
       }
 #endif
+#ifdef GK_MENU
+      if (g_bar_dirty && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && g_lp && g_gk_ko >= 0) {   /* status bar switched: lists without / with its passes */
+        g_bar_dirty = 0; int held = g_vg_hold;
+        g_vg_hold = 1; apply_live(pid);
+        int r = lsfg_rebuild(pid, f, &s);
+        g_vg_hold = held; apply_live(pid);
+        fprintf(f, "t=%d status bar %s: lists rebuilt %s its passes ok=%d\n", t, g_set.fps ? "on" : "off", g_set.fps ? "with" : "without", r);
+      }
+#endif
       /* profundidade: a GPU conta, a cada quadro, quantas amostras de cada candidata tem conteudo (e[4] a escolhida,
        * e[5] a outra). Dirigindo, a do jogo esta cheia e a outra (do menu) vazia; se a escolhida ficar vazia 2 s e a
        * outra cheia, troca (tabelas refeitas). A que provar conteudo fica preferida nas buscas seguintes. */
@@ -1513,8 +1613,10 @@ int main(void) {
                  mx[4] < smp / 10u && (uint64_t)mx[4] * 12u < mx[5]) ? empty + 1 : 0;
         if (t - logt >= 10) { logt = t; fprintf(f, "t=%d depth: chosen %#lx content %u, other %#lx content %u (of %u samples), changed %u\n", t, g_ext_addr[1], mx[4], g_ext_addr[6], mx[5], smp, mx[2]);
           if (g_lp->cf && ei >= 0) { float dref; memcpy(&dref, &mx[8], 4);
-            fprintf(f, "t=%d character fix: render %ux%u (DRS40), texture %ux%u, moving %u, broken vectors %u of %u (NaN %u, middle %u of %u, largest %u px), her depth %.5f, %s\n",
-                    t, e[12], e[13], mx[0], mx[1], mx[3], mx[9], smp, mx[10], mx[11], mx[6], mx[7], dref,
+            const uint32_t bw = e[22] > e[20] ? e[22] - e[20] : 0, bh = e[23] > e[21] ? e[23] - e[21] : 0;   /* the box (last sample) */
+            fprintf(f, "t=%d character fix: render %ux%u (DRS40), texture %ux%u, moving %u, broken vectors %u of %u (NaN %u, middle %u of %u, largest %u px), her depth %.5f, area %u blocks in a %ux%u box (window x %u-%u y %u-%u of 1000), %s\n",
+                    t, e[12], e[13], mx[0], mx[1], mx[3], mx[9], smp, mx[10], mx[11], mx[6], mx[7], dref, e[24], bw, bh,
+                    g_cf_win[0], g_cf_win[1], g_cf_win[2], g_cf_win[3],
                     !e[15] ? "off in the menu" : smp && (uint64_t)mx[9] * 10u > (uint64_t)smp * 9u ? "idle (screen nearly all broken: menu or loading)" :
                     dref > 0.0f ? "active" : "idle (nobody near the centre)"); } }
         if (empty >= 2) {

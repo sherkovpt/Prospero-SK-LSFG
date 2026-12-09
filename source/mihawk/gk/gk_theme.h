@@ -26,6 +26,10 @@ static struct lp_kernel g_gk_kernels[256];
 static unsigned char *g_gk_code;
 static uint32_t *g_gk_hip;
 static struct lp_pass *g_gk_passes;
+/* the theme's menu and status bar kernels once it is in (-1: classic look). lp_build_stream uses them to leave passes that
+ * would draw nothing out of the frame generation lists (lsfg_build.h lp_skip_idle): the menu's (the menu pauses frame
+ * generation, apply_live, so it only ever shows in the game-only list) and the status bar's while it is off. */
+static int g_gk_km = -1, g_gk_ko = -1;
 
 /* the kernel used by every pass that matches; -1 if none or if they disagree */
 static int gk_find_kernel(const struct lp_pass *passes, uint32_t npasses, int menu) {
@@ -52,6 +56,7 @@ static int gk_box_pass(const struct lp_pipe *lp, const struct lp_pass *p) {
 
 /* returns 1 when the theme is in place; note says what happened */
 static int gk_theme_apply(struct lp_pipe *lp, char *note, size_t cap) {
+  g_gk_km = g_gk_ko = -1;
   if (!access(GK_CLASSIC_FLAG, F_OK)) { snprintf(note, cap, "classic menu (switch file)"); return 0; }
   int km = gk_find_kernel(lp->passes, lp->npasses, 1), ko = gk_find_kernel(lp->passes, lp->npasses, 0);
   if (km < 0 || ko < 0 || km == ko || lp->nkernels > 256 ||
@@ -115,6 +120,7 @@ static int gk_theme_apply(struct lp_pipe *lp, char *note, size_t cap) {
   g_gk_code = code; g_gk_hip = hip; g_gk_passes = passes;
   lp->kernels = g_gk_kernels; lp->code = code; lp->code_len = len; lp->hipatch = hip; lp->nhipatch = nhip;
   lp->passes = passes; lp->npasses = np;
+  g_gk_km = km; g_gk_ko = ko;
   snprintf(note, cap, "gk theme (menu kernel %d, status bar kernel %d, %d+%d box passes dropped)", km, ko, nres, nsav);
   return 1;
 }

@@ -464,10 +464,12 @@ static void gk_menu_close(FILE *log) {
   if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
 
+#define GK_MENU_CLOSE_US 120000   /* at least two real frames at 25 FPS without the menu before frame generation resumes */
 /* called every ~10 ms with the raw buttons (before mh_pad's mask) */
 static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   uint32_t cm = COMBOS[g_set.c_menu].mask, cf = COMBOS[g_set.c_fg].mask, pressed = b & ~g_prev_b;
   int changed = 0, live = 0;
+  const int was_open = g_menu_open;
   if ((b & cm) == cm) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; } else g_hold_menu_ms = 0;
   if ((b & cf) == cf) { if (!g_hold_fg_ms) g_hold_fg_ms = now_ms; } else g_hold_fg_ms = 0;
   if (!(b & (cm | cf))) g_combo_fired = 0;
@@ -511,7 +513,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
           g_gk_lock = !g_gk_lock; gk_pace_push(pid);
           if (log) fprintf(log, "gk menu: FPS lock %s at %d FPS\n", g_gk_lock ? "on" : "off", gk_session_fps());
           break;
-        case GM_FPS: g_set.fps = !g_set.fps; break;
+        case GM_FPS: g_set.fps = !g_set.fps; g_bar_dirty = 1; break;   /* lists rebuilt with / without its passes */
         case GM_CF:
 #ifdef GK_CHARFIX
           if (!g_cf_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
@@ -558,6 +560,13 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     }
   }
   g_prev_b = b;
+  if (was_open && !g_menu_open) {
+    /* closed: the menu leaves the screen first, frame generation comes back after GK_MENU_CLOSE_US. The frame generation
+     * lists draw no menu and keep no clean copy of its box (lsfg_build.h lp_skip_idle), so the first real frame they
+     * interpolate from must already be one drawn without it. */
+    ui_push(pid); usleep(GK_MENU_CLOSE_US); apply_live(pid);
+    return;
+  }
   if (live) apply_live(pid);
   if (changed) ui_push(pid);
 }

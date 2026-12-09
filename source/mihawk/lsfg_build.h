@@ -301,9 +301,40 @@ static uint32_t *gpu_ts(uint32_t *at, uint64_t a) {
   at[2] = 0x60000000u; at[3] = (uint32_t)a; at[4] = (uint32_t)(a >> 32); at[5] = 0; at[6] = 0; at[7] = 0;
   return at + 8;
 }
+/* GPU profile (diagnostic, /data/lpz/switches/gpu-profile at load): a GPU timestamp after every pass of the frame
+ * generation lists, at off_mark + GK_PROF_OFF + 8 * j for the j-th pass emitted. The lists of every (k, h) emit the same
+ * kernels in the same order (h only picks which history images a pass reads), so j names the same pass in all of them;
+ * g_prof_pass[j] is its index in g_lp->passes. Every pass already ends with a barrier that waits for it, so the time
+ * between two stamps is that pass alone (plus its barrier). The injector reads them in gpu_time_sample. */
+#define GK_PROF_FLAG "/data/lpz/switches/gpu-profile"
+#define GK_PROF_OFF 0x400u                                  /* free in the 4 KiB marker area (0x200..0x21f: gpu_ts) */
+#define GK_PROF_MAX ((0x1000u - GK_PROF_OFF) / 8u)
+static int g_prof_on;
+static uint32_t g_prof_n, g_prof_pass[GK_PROF_MAX];
+/* 1: the pass draws nothing in this frame generation list and is left out. Only those lists change: they do not run
+ * while lsfg_rebuild replaces them (g_vg_hold), but the game-only lists do, so those always keep every pass. */
+static int lp_skip_idle(const struct lp_pass *p, int solo) {
+#ifdef GK_MENU
+  if (solo || p->mode != 2) return 0;
+  if (!g_set.fps && g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) return 1;   /* status bar off */
+  if (g_gk_km >= 0) {
+    if (p->k == (uint32_t)g_gk_km) return 1;                              /* menu: never open while frame gen runs */
+    if (g_lp->kernels[p->k].npush == 6 && p->nbind == 2 && p->push[4] == 1472 && p->push[5] == 1088) return 1;   /* its box save/restore */
+  }
+#else
+  (void)p; (void)solo;
+#endif
+  return 0;
+}
 static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *ov, uint32_t *ovn, uint32_t *cap) {
   uint64_t mk = g_va + g_lp->off_mark;
   uint32_t *at = w, v[4], val = 0x1000;
+  const int prof = g_prof_on && !solo;
+  uint32_t pj = 0;
+  /* a stamp after the pass just emitted (not in the capture section, which the blob can skip with a NOP) */
+  #define LP_PROF_STAMP() do { if (prof && !p->cap && pj < GK_PROF_MAX && (uint64_t)(at - w) + 512u < MH_STREAM_SLOT / 4) { \
+      at = gpu_ts(at, mk + GK_PROF_OFF + 8u * pj); if (k == 0 && h == 0) g_prof_pass[pj] = i; pj++; } } while (0)
+  ov[0] = ov[1] = ov[2] = 0;                           /* a pass left out (status bar off) leaves no stale position behind */
   at = barrier(at, mk, val++);
   if (!solo) at = gpu_ts(at, mk + 0x200);              /* tempo: comeco da nossa lista (o jogo ja terminou o quadro) */
   /* ACQUIRE_MEM: invalida os caches escalar (K$, onde ficam as tabelas de descritores), vetorial e GL1,
@@ -331,24 +362,28 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
 #endif
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5 + h) continue;
+    if (lp_skip_idle(p, solo)) continue;
     uint64_t table = g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + i) * (uint64_t)g_lp->table_sz;
     static const uint32_t zero3[3] = {0, 0, 0};
     int npush = (int)g_lp->kernels[p->k].npush;           /* overlay: 3 push (valores entram a cada quadro) */
     if (!solo && ts_mid == 1 && p->push[0] != 0xEEEE0001u) { at = gpu_ts(at, mk + 0x218); ts_mid = 2; }  /* end of the character fix's passes */
     if (!solo && !ts_mid && p->push[0] == 0xEEEE0001u) { at = gpu_ts(at, mk + 0x208); ts_mid = 1; }   /* tempo: comeco da parte com vetores */
-    if (p->cap == 2 && g_lp->xpush) { at = lp_emit(at, p, table, mk, val++, g_lp->xpush + 8 * i, npush); continue; }   /* MihawkGen: push fixos */
+    if (p->cap == 2 && g_lp->xpush) { at = lp_emit(at, p, table, mk, val++, g_lp->xpush + 8 * i, npush); LP_PROF_STAMP(); continue; }   /* MihawkGen: push fixos */
     if (p->cap && !cap[0]) cap[0] = (uint32_t)(at - w);              /* comeco da secao de captura */
     uint32_t pext[6] = {2560, 1440, 0, 0, 0, 0};
     if (npush > 0 && npush <= 6) for (int j = 0; j < npush; j++) {    /* tamanho da textura do jogo, trocado na hora */
       uint32_t v = p->push[j]; pext[j] = v == 0xEEEE0001u ? g_ext_w[0] : v == 0xEEEE0002u ? g_ext_h[0] : v;
     }
-    if (npush == 2 && (p->push[0] & 0xffff0000u) == 0xEEEE0000u) { at = lp_emit(at, p, table, mk, val++, pext, npush); continue; }
+    if (npush == 2 && (p->push[0] & 0xffff0000u) == 0xEEEE0000u) { at = lp_emit(at, p, table, mk, val++, pext, npush); LP_PROF_STAMP(); continue; }
     pext[0] = p->push[0] ? p->push[0] : 2560; pext[1] = p->push[1] ? p->push[1] : 1440;   /* push fixo do passe */
     if (npush == 2 && p->ref[0] <= -20 && p->ref[0] >= -21 && !(p->push[0] & 0x80000000u)) {   /* bit 31: push fixo (gravacao) */ int e = -20 - p->ref[0]; if (g_ext_w[e]) { pext[0] = g_ext_w[e]; pext[1] = g_ext_h[e]; } }
     at = lp_emit(at, p, table, mk, val++, npush == 6 ? p->push : npush == 2 ? pext : zero3, npush);   /* boxcopy: 6 push fixos */
     if (p->cap) cap[1] = (uint32_t)(at - w) - cap[0];
     if (npush == 3 && *ovn < 3) ov[(*ovn)++] = (uint32_t)(g_push_at - w);
+    LP_PROF_STAMP();
   }
+  #undef LP_PROF_STAMP
+  if (prof && k == 0 && h == 0) g_prof_n = pj;
   if (!solo) at = gpu_ts(at, mk + 0x210);              /* tempo: fim da nossa lista */
   if (g_lp->scr_wave && !solo) {                       /* LOAD_SH_REG: devolve o valor do jogo */
     at[0] = 0xc0035f00u; at[1] = (uint32_t)save; at[2] = (uint32_t)(save >> 32); at[3] = (0xb860u - 0xb000u) >> 2; at[4] = 1; at += 5;
@@ -413,6 +448,7 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
 #endif
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5) continue;
+    if (lp_skip_idle(p, 0)) continue;
     if (p->cap == 1) continue;                            /* captura (diagnostico) */
     int npush = (int)g_lp->kernels[p->k].npush;
     if (p->push[0] == 0xEEEE0001u && lp_binds(p, -3)) continue;   /* Guard final: supoe t = 1/2 */
