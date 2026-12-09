@@ -326,6 +326,9 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
     const struct lp_pass *p = &g_lp->passes[i];
     if (solo != (p->mode == 4)) continue;
     if (p->mode == 8 && g_vg_stage >= 2) continue;
+#ifdef GK_CHARFIX
+    if (!g_cf_on && gk_cf_is_pass(p)) continue;          /* fix off in the menu: its passes leave the lists (lsfg_rebuild) */
+#endif
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5 + h) continue;
     uint64_t table = g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + i) * (uint64_t)g_lp->table_sz;
@@ -405,6 +408,9 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (p->mode == 4) continue;                          /* so contador+menu (lista "so o jogo") */
     if (p->mode == 8 && g_vg_stage >= 2) continue;
+#ifdef GK_CHARFIX
+    if (!g_cf_on && gk_cf_is_pass(p)) continue;          /* fix off in the menu: its passes leave the lists (lsfg_rebuild) */
+#endif
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5) continue;
     if (p->cap == 1) continue;                            /* captura (diagnostico) */

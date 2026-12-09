@@ -17,7 +17,7 @@
 #include "gk_kernels.h"
 
 #define GK_CLASSIC_FLAG "/data/lpz/switches/classic-menu"
-#define GK_BAR_H 80                       /* overlay_gk.comp BARH */
+#define GK_BAR_H 48                       /* overlay_gk.comp BARH */
 #define GK_OV_X 48
 #define GK_OV_Y 48
 #define GK_OV_W 273

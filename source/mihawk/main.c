@@ -129,7 +129,7 @@ static void notify(const char *msg) {
   sceNotificationSend(0xFE, true, buf);
 }
 #include "menu_logic.h"
-static int g_cf_on = 1, g_cf_avail;   /* character fix (GK_CHARFIX): gk-menu.txt char_fix, the menu's Character fix row; avail: the passes are in */
+static int g_cf_on = 1, g_cf_avail, g_cf_dirty;   /* dirty: switched in the menu, the lists are rebuilt with / without its passes */
 static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
@@ -1485,11 +1485,20 @@ int main(void) {
         }
         RD();
       }
+#ifdef GK_CHARFIX
+      if (g_cf_dirty && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && g_lp && g_lp->cf) {   /* fix switched: lists without / with its passes */
+        g_cf_dirty = 0; int held = g_vg_hold;
+        g_vg_hold = 1; apply_live(pid);
+        int r = lsfg_rebuild(pid, f, &s);
+        g_vg_hold = held; apply_live(pid);
+        fprintf(f, "t=%d character fix %s: lists rebuilt %s its passes ok=%d\n", t, g_cf_on ? "on" : "off", g_cf_on ? "with" : "without", r);
+      }
+#endif
       /* profundidade: a GPU conta, a cada quadro, quantas amostras de cada candidata tem conteudo (e[4] a escolhida,
        * e[5] a outra). Dirigindo, a do jogo esta cheia e a outra (do menu) vazia; se a escolhida ficar vazia 2 s e a
        * outra cheia, troca (tabelas refeitas). A que provar conteudo fica preferida nas buscas seguintes. */
       if (!g_vg_hold && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES &&
-          (LP_PIPES[s.pipe_kind - 1]->need_ext || (LP_PIPES[s.pipe_kind - 1]->cf && g_set.fg))) {
+          (LP_PIPES[s.pipe_kind - 1]->need_ext || (LP_PIPES[s.pipe_kind - 1]->cf && g_cf_on && g_set.fg))) {   /* fix off: its passes return at once, nothing to read */
         static int empty, logt = -100; int ei = -1;
         for (uint32_t i = 0; i < g_lp->nimages; i++) if (g_lp->images[i].w == 64 && g_lp->images[i].h == 1 && g_lp->images[i].fmt == 22) ei = (int)i;
         uint32_t mx[12] = {0}, e[32] = {0};
@@ -1504,9 +1513,9 @@ int main(void) {
                  mx[4] < smp / 10u && (uint64_t)mx[4] * 12u < mx[5]) ? empty + 1 : 0;
         if (t - logt >= 10) { logt = t; fprintf(f, "t=%d depth: chosen %#lx content %u, other %#lx content %u (of %u samples), changed %u\n", t, g_ext_addr[1], mx[4], g_ext_addr[6], mx[5], smp, mx[2]);
           if (g_lp->cf && ei >= 0) { float dref; memcpy(&dref, &mx[8], 4);
-            fprintf(f, "t=%d character fix: render %ux%u (DRS40), texture %ux%u, moving %u, broken vectors %u of %u, her depth %.5f, %s\n",
-                    t, e[12], e[13], mx[0], mx[1], mx[3], mx[9], smp, dref,
-                    !e[15] ? "off in the menu" : smp && mx[9] * 10u > smp ? "idle (camera cut or menu)" :
+            fprintf(f, "t=%d character fix: render %ux%u (DRS40), texture %ux%u, moving %u, broken vectors %u of %u (NaN %u, middle %u of %u, largest %u px), her depth %.5f, %s\n",
+                    t, e[12], e[13], mx[0], mx[1], mx[3], mx[9], smp, mx[10], mx[11], mx[6], mx[7], dref,
+                    !e[15] ? "off in the menu" : smp && (uint64_t)mx[9] * 10u > (uint64_t)smp * 9u ? "idle (screen nearly all broken: menu or loading)" :
                     dref > 0.0f ? "active" : "idle (nobody near the centre)"); } }
         if (empty >= 2) {
           empty = 0;

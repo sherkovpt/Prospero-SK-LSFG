@@ -515,7 +515,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
         case GM_CF:
 #ifdef GK_CHARFIX
           if (!g_cf_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
-          g_cf_on = !g_cf_on; gk_cf_push(pid);
+          g_cf_on = !g_cf_on; gk_cf_push(pid); g_cf_dirty = 1;
           if (log) fprintf(log, "gk menu: character fix %s\n", g_cf_on ? "on" : "off");
 #else
           snprintf(g_msg, sizeof g_msg, "  Not in this build");

@@ -23,6 +23,6 @@ c cf_clear 0 7                   # EXTB
 c cf_ext   1 2,2,2,7             # vectors, depth, other depth, EXTB
 c cf_mask  2 2,7,7               # depth, EXTB, mask
 c cf_grow  3 7,7                 # EXTB, mask
-c cf_rec   4 2,2,7,7,7           # vectors, depth, EXTB, mask, records
-c cf_fix   5 2,2,2,2,7,7,7,7,3   # previous, current, vectors, depth, EXTB, mask, records, previous depth, generated frame
-c cf_save  6 2,7,7               # depth, EXTB, previous depth
+c cf_rec   4 2,2,7,7,7,7         # vectors, depth, EXTB, mask, records, previous depth
+c cf_fix   5 0,2,2,7,7,7,3       # sampler, previous, current, EXTB, mask, records, generated frame
+c cf_save  6 2,7,7,7             # depth, EXTB, mask, previous depth

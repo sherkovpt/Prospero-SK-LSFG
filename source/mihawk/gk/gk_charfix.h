@@ -9,9 +9,9 @@
  *             steps) and has no room for seven more passes
  *   images    EXTB (64 uints: drawn area, depth content, her reference depth; from the injector the render size in
  *             e[12], e[13] and the switches in e[14], e[15])
- *             the block mask (2 x 288 x 162 uints), the per-pixel records (1920 x 1080 uints) and our copy of the
+ *             the block mask (2 x 288 x 162 uints), the per-pixel records (1920 x 1080 x 2 uints) and our copy of the
  *             previous frame's depth (1920 x 1080 half floats), after the tables
- *   total     the allocation grows by the tables and the four images (about 13 MiB)
+ *   total     the allocation grows by the tables and the four images (about 21 MiB)
  * The textures (-20 vectors, -21 depth, -26 the other depth candidate) are the ones the injector already finds for the
  * gameplay test. Every pass returns before reading them when e[15] is 0 (menu: Character fix off), or when the vector
  * texture is missing or larger than 2304x1296 (push EW = 0 or too large).
@@ -30,6 +30,8 @@ static struct lp_pass *g_cf_passes;
 static unsigned char *g_cf_code;
 static uint32_t *g_cf_hip;
 static int g_cf_extb = -1, g_cf_mask = -1;     /* image indices once the passes are in */
+static int g_cf_k0 = -1;                       /* the first of the fix's kernels (its passes use k0 .. k0 + GK_CF_NPASS - 1) */
+static int gk_cf_is_pass(const struct lp_pass *p) { return g_cf_k0 >= 0 && p->k >= (uint32_t)g_cf_k0 && p->k < (uint32_t)g_cf_k0 + GK_CF_NPASS; }
 
 static int gk_cf_find_generate(const struct lp_pipe *lp) {
   for (uint32_t i = 0; i < lp->npasses; i++) {
@@ -79,7 +81,7 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
   const uint32_t np = lp->npasses + GK_CF_NPASS, ni = lp->nimages + 4;
   const uint64_t base = AL2M(lp->total), tsize = AL64K(6ull * np * lp->table_sz);
   const uint64_t a_extb = base + tsize, a_mask = a_extb + 0x10000, mask_sz = 0x60000;   /* 2 x 288 x 162 x 4 = 373248 */
-  const uint64_t rec_sz = 1920ull * 1080ull * 4ull, pd_sz = rec_sz / 2, a_rec = AL64K(a_mask + mask_sz), a_pd = AL64K(a_rec + rec_sz);
+  const uint64_t rec_sz = 1920ull * 1080ull * 8ull, pd_sz = 1920ull * 1080ull * 2ull, a_rec = AL64K(a_mask + mask_sz), a_pd = AL64K(a_rec + rec_sz);
   const uint64_t total = AL2M(a_pd + pd_sz);
   if (total > (192ull << 20) || a_extb - lp->off_images > 0xffffffffull) { snprintf(note, cap, "character fix off (allocation too large)"); return 0; }
   unsigned char *code = calloc(1, len);
@@ -105,13 +107,13 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
   const int ie = (int)lp->nimages, im = ie + 1, ir = ie + 2, ip = ie + 3;
   images[ie] = (struct lp_image){(uint32_t)(a_extb - lp->off_images), 0x10000, 64, 1, 22, 0};   /* found as EXTB by main.c */
   images[im] = (struct lp_image){(uint32_t)(a_mask - lp->off_images), (uint32_t)mask_sz, 288, 324, 22, 0};
-  images[ir] = (struct lp_image){(uint32_t)(a_rec - lp->off_images), (uint32_t)rec_sz, 1920, 1080, 22, 0};
+  images[ir] = (struct lp_image){(uint32_t)(a_rec - lp->off_images), (uint32_t)rec_sz, 3840, 1080, 22, 0};   /* two uints a render pixel */
   images[ip] = (struct lp_image){(uint32_t)(a_pd - lp->off_images), (uint32_t)pd_sz, 960, 1080, 22, 0};
   /* passes: the pack's, with ours right after the generate pass (gk/charfix.comp: clear, ext, mask, grow, records, fix,
    * save the depth for the next frame) */
   const int16_t E = (int16_t)ie, M = (int16_t)im, R = (int16_t)ir, P = (int16_t)ip;
   const int16_t r_clear[] = {E}, r_ext[] = {-20, -21, -26, E}, r_mask[] = {-21, E, M}, r_grow[] = {E, M},
-                r_rec[] = {-20, -21, E, M, R}, r_fix[] = {-1, -2, -20, -21, E, M, R, P, -3}, r_save[] = {-21, E, P};
+                r_rec[] = {-20, -21, E, M, R, P}, r_fix[] = {2, -1, -2, E, M, R, -3}, r_save[] = {-21, E, M, P};   /* fix: sampler 2 = bilinear, clamped */
   const uint16_t BX = (288 + 7) / 8, BY = (162 + 7) / 8, PX = 1920 / 8, PY = 1080 / 8;
   uint32_t q = 0;
   for (uint32_t i = 0; i < lp->npasses; i++) {
@@ -121,9 +123,9 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
     gk_cf_pass(&passes[q++], k0 + 1, BX, BY, "TTTB", r_ext);   /* one 8x8 render block per invocation */
     gk_cf_pass(&passes[q++], k0 + 2, BX, BY, "TBB", r_mask);
     gk_cf_pass(&passes[q++], k0 + 3, BX, BY, "BB", r_grow);
-    gk_cf_pass(&passes[q++], k0 + 4, PX, PY, "TTBBB", r_rec);  /* one render pixel per invocation */
-    gk_cf_pass(&passes[q++], k0 + 5, 3840 / 8, 2160 / 8, "TTTTBBBBI", r_fix);
-    gk_cf_pass(&passes[q++], k0 + 6, PX / 2, PY, "TBB", r_save);   /* two pixels per invocation */
+    gk_cf_pass(&passes[q++], k0 + 4, PX, PY, "TTBBBB", r_rec);  /* one render pixel per invocation */
+    gk_cf_pass(&passes[q++], k0 + 5, 3840 / 8, 2160 / 8, "PTTBBBI", r_fix);
+    gk_cf_pass(&passes[q++], k0 + 6, PX / 2, PY, "TBBB", r_save);   /* two pixels per invocation */
   }
   free(g_cf_code); free(g_cf_hip); free(g_cf_images); free(g_cf_passes);
   g_cf_code = code; g_cf_hip = hip; g_cf_images = images; g_cf_passes = passes;
@@ -132,7 +134,7 @@ static int gk_cf_apply(struct lp_pipe *lp, char *note, size_t cap) {
   lp->code = code; lp->code_len = (uint32_t)len; lp->hipatch = hip; lp->nhipatch = nhip;
   lp->images = images; lp->nimages = ni; lp->passes = passes; lp->npasses = np;
   lp->off_tables = base; lp->total = total; lp->cf = 1;
-  g_cf_extb = ie; g_cf_mask = im;
+  g_cf_extb = ie; g_cf_mask = im; g_cf_k0 = (int)k0;
   snprintf(note, cap, "character fix in after pass %d (kernels %d-%d, tables %#llx -> %#llx, allocation %llu -> %llu MiB)",
            gi, k0, k0 + GK_CF_NPASS - 1, (unsigned long long)old_tables, (unsigned long long)base,
            (unsigned long long)(old_total >> 20), (unsigned long long)(total >> 20));
