@@ -29,6 +29,11 @@
 
 ## What's new
 
+### v0.1.5 · 9 December 2026
+
+- **Character fix:** no more cuts and flicker on the player's head and hair in generated frames when
+  the camera turns fast. On by default; the menu's new **Character fix** row turns it off.
+
 ### v0.1.4 · 8 December 2026
 
 - **CPU use and RAM on the status bar.**
@@ -61,7 +66,8 @@ All versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/rele
 | | |
 | --- | --- |
 | 🎞️ **Frame generation** | One LSFG frame between every two real frames, at a fixed 4K output. The game's render scale moves between 40 % and 50 % to hold the frame rate. |
-| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar and switch game patches. Changes are saved at once. |
+| 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion. |
+| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches. Changes are saved at once. |
 | ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
 | 📊 **Status bar** | A thin strip across the top: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
 | 🧩 **Game patches** | The built-in ones (weather fix, motion blur, graphics) and your own **PS Patch System XML** files, applied at launch. The PS Patch System itself is not needed. |
@@ -165,12 +171,14 @@ This writes `install/payload/prospero-sk-lsfg.elf`. The ELF contains no Lossless
   this project starts from: dynamic render scale, HDR handling, one-session safeguards and the LSFG-only
   pipeline.
 - [LPZ Framegen](https://github.com/Lilpez/LPZ-Framegen) by Lilpez provides the PS5 payload
-  architecture, LSFG pack builder, display hook and GPU presentation path.
+  architecture, LSFG pack builder, display hook and GPU presentation path, and the Guard method and
+  head fix behind the character fix.
 - [Lossless Scaling](https://store.steampowered.com/app/993090/Lossless_Scaling/) by THS provides the
   proprietary shaders, which each owner extracts from their own DLL.
 - [GTA VI FPS Unlocker](https://github.com/HSgod/ps5-fpsunlocker-gta6) provides reference patch
   locations for timing, graphics, 120 Hz, weather and close fixes.
-- [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) inspired the overlay menu and XML patch support.
+- [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) inspired the overlay menu and XML patch support;
+  the character fix is a port of its LSFG Guard (Arctco's #153).
 
 Licensed under the [GNU GPL v3 or later](LICENSE), as the projects it derives from. Prospero-SK-LSFG is a
 fan project and is not affiliated with Sony, Rockstar Games or THS.

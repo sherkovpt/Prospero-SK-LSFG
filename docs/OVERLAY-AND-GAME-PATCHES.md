@@ -31,7 +31,7 @@ panel never flickers between real and generated frames. It starts again when the
 
 | Page | Rows |
 | --- | --- |
-| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Game patches >, Save and close |
+| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Character fix (On/Off, applies at once), Game patches >, Save and close |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
 | **XML patches** | One row per entry found at this launch, with On / Off / N/A. Below the list: the entry's state at this launch and its note (or why it was skipped) over two lines, and a warning when it conflicts with another entry that is on |
 
