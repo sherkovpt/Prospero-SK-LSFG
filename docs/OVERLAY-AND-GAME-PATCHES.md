@@ -44,6 +44,19 @@ Files written by the menu:
 
 Every change is written to these files at once, so a cold reboot with the menu still open keeps it.
 
+Optional files for testing, read when the game starts:
+
+- `/data/lpz/switches/gpu-profile`: GPU time per pass and per part (LSFG motion network, LSFG generate,
+  character fix, status bar), written to `/data/lpz/mihawk.txt` every 10 seconds.
+- `/data/lpz/switches/charfix-window`: a text file with four numbers, `left right top bottom` in
+  thousandths of the screen, the area where the character fix looks for the player. Default
+  `250 750 0 1000` (the middle half of the width); `0 1000 0 1000` is the whole screen. Switching the
+  character fix off and on in the menu reads it again.
+- `/data/lpz/switches/charfix-debug`: tints what the character fix changes, green on the player and
+  magenta around her.
+- `/data/lpz/switches/heavy-barriers`: the full GPU cache write-back after every pass, as before
+  v0.1.7 (slower; only to compare).
+
 **Game patches and the frame-rate target apply at the next game launch.** boot3 writes code only
 while the game is stopped at startup. This build allows one game session per boot, so the next
 launch comes after a cold reboot.

@@ -29,6 +29,12 @@
 
 ## What's new
 
+### v0.1.7 · 9 December 2026
+
+- **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image. The character
+  fix costs almost nothing with nobody near the centre, and the status bar nothing when it is off.
+- **Cleaner menu close:** no trace of the panel in the first generated frame after it closes.
+
 ### v0.1.6 · 9 December 2026
 
 - **Character fix works through explosions, fire and smoke:** the player's head no longer cuts there.
@@ -40,13 +46,6 @@
 - **Character fix:** no more cuts and flicker on the player's head and hair in generated frames when
   the camera turns fast. On by default; the menu's new **Character fix** row turns it off.
 
-### v0.1.4 · 8 December 2026
-
-- **CPU use and RAM on the status bar.**
-- **Correct colours in HDR:** the menu and the status bar are no longer too bright.
-- **LSFG starts sooner** after loading into the game.
-- **XML patches page:** full descriptions, and a warning when two patches should not be on together.
-
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
 ## Features
@@ -54,7 +53,7 @@ Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/re
 | | |
 | --- | --- |
 | 🎞️ **Frame generation** | One LSFG frame between every two real frames, at a fixed 4K output. The game's render scale moves between 40 % and 50 % to hold the frame rate. |
-| 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion. |
+| 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion, and looks for her in the middle of the screen. |
 | 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches. Changes are saved at once. |
 | ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
 | 📊 **Status bar** | A small see-through bar at the top centre: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
