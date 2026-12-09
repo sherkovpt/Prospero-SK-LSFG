@@ -129,6 +129,8 @@ static void notify(const char *msg) {
   sceNotificationSend(0xFE, true, buf);
 }
 #include "menu_logic.h"
+static int g_cf_on = 1, g_cf_avail;   /* character fix (GK_CHARFIX): gk-menu.txt char_fix, the menu's Character fix row; avail: the passes are in */
+static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
   if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return -1;
@@ -448,6 +450,7 @@ static void drs40_tick(struct drs40_ctrl *c, pid_t pid, FILE *f,
   }
   fprintf(f, "DRS40: real=%.2f FPS, internal scale %u -> %u%% (4K output unchanged)\n",
           fps / 1000.0, prior, c->pct);
+  gk_cf_push(pid);   /* the character fix follows the render size */
 }
 #endif
 /* diagnostico de ritmo: intervalos entre entregas do jogo e estado da fila de exibicao */
@@ -551,9 +554,33 @@ static int ext_fits(const struct lp_pipe *p) {
   int p60 = p == &LH50 || p == &LG50 || p == &MG || p == &MGV;
   return g_ext_w[0] <= (p60 ? 2304u : 2580u) && g_ext_h[0] <= (p60 ? 1296u : 1452u);
 }
+#ifdef GK_CHARFIX
+/* the character fix's values in EXTB (gk/gk_charfix.h), read by the passes every frame: e[12], e[13] the render size of
+ * the dynamic resolution (the game draws into the top-left corner of its targets below 50%; 0 = measure it), e[14]
+ * debug tint, e[15] on. Pushed after the upload, on the menu switch and on each DRS40 step. */
+static void gk_cf_push(pid_t pid) {
+  if (!g_lp || !g_lp->cf || g_cf_extb < 0 || !g_va) return;
+  uint32_t v[4] = {0, 0, access(GK_CF_DEBUG_FLAG, F_OK) == 0, (uint32_t)g_cf_on};
+#ifdef GK_DRS40
+  uint32_t bits = 0; float sc = 0;
+  if (!kernel_proc_copyout(pid, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, drs_scale_bits), &bits, 4)) memcpy(&sc, &bits, 4);
+  if (sc > 0.2f && sc <= 1.0f) { v[0] = (uint32_t)(3840.0f * sc + 0.5f); v[1] = (uint32_t)(2160.0f * sc + 0.5f); }
+#endif
+  kernel_proc_copyin(pid, v, lp_img_addr(g_cf_extb) + 4 * GK_CF_E_RW, sizeof v);
+}
+#else
+static void gk_cf_push(pid_t pid) { (void)pid; }
+#endif
 static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   g_va = s->va; g_lp = LP_PIPES[s->pipe_kind - 1];
   g_vg_hold = 0;
+  if (g_lp->cf) {   /* the character fix reads the game's vectors and depth: a full search when the quick one missed one */
+    if (!g_ext_addr[0] || !g_ext_addr[1]) { fprintf(f, "character fix: vectors or depth not found yet; full search\n"); ext_scan(pid, f); }
+    fprintf(f, "character fix: vectors %#lx %ux%u, depth %#lx %ux%u, other depth %#lx%s\n", g_ext_addr[0], g_ext_w[0], g_ext_h[0],
+            g_ext_addr[1], g_ext_w[1], g_ext_h[1], g_ext_addr[6],
+            !g_ext_addr[0] || !g_ext_addr[1] ? " - missing: the fix stays idle" :
+            g_ext_w[0] > 2304 || g_ext_h[0] > 1296 ? " - larger than 2304x1296: the fix stays idle" : "");
+  }
   if (g_lp->need_ext && !g_ext_addr[0] && !ext_scan(pid, f)) { fprintf(f, "game vectors: textures not found\n"); return 0; }
   if (g_lp->need_ext && !ext_ready()) {                 /* tela de carregamento: as texturas ainda sao provisorias */
     g_vg_hold = 1; fprintf(f, "game vectors: waiting for the game to load (vectors %u, depth %u references)\n", g_ext_cnt[0], g_ext_cnt[1]);
@@ -597,6 +624,7 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   if (ok) { uint32_t a[4]; kernel_proc_copyout(pid, g_va, a, 16); ok = !memcmp(a, code, 16); fprintf(f, "conferencia ok=%d\n", ok); }
   free(code); free(tables); free(streams);
   if (ok && s->pipe_kind == 9) lp_dbl_setup(pid, f, s);   /* quadro extra (so com o 4o buffer) */
+  if (ok) gk_cf_push(pid);
   if (ok) pipe_publish(pid, s);
   return ok;
 }
@@ -849,7 +877,7 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
   for (int k = 0; k < 2; k++) for (int h = 0; h < LP_NVAR; h++) for (uint32_t p = 0; p < g_lp->npasses; p++)
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   int ok = upload(pid, g_va + g_lp->off_tables, tables, tbl_bytes, f, "tabelas") == 0;
-  if (ok && g_lp->need_ext) {                            /* o tamanho da textura do jogo vai nas listas (push) */
+  if (ok && (g_lp->need_ext || g_lp->cf)) {             /* o tamanho da textura do jogo vai nas listas (push) */
     for (int k = 0; k < 2; k++) {
       uint32_t ovn;
       for (int h = 0; h < LP_NVAR; h++) { int slot = k * LP_NVAR + h;
@@ -917,14 +945,15 @@ static void record(pid_t pid, FILE *f, struct mh_state *s) {
   notify("LPZ Framegen: recording finished");
 }
 /* tempo na GPU da nossa lista (relogio da GPU gravado no comeco, antes da montagem e no fim) */
-static uint64_t g_ts_last0, g_ts_n, g_ts_sum, g_ts_max, g_ts_cmp_sum, g_ts_per_sum, g_ts_per_n;
+static uint64_t g_ts_last0, g_ts_n, g_ts_sum, g_ts_max, g_ts_cmp_sum, g_ts_per_sum, g_ts_per_n, g_ts_cf_sum, g_ts_cf_n;
 static void gpu_time_sample(pid_t pid, struct mh_state *s) {
-  uint64_t v[3]; if (kernel_proc_copyout(pid, s->va + g_lp->off_mark + 0x200, v, sizeof v)) return;
+  uint64_t v[4]; if (kernel_proc_copyout(pid, s->va + g_lp->off_mark + 0x200, v, sizeof v)) return;   /* v[3]: end of the character fix */
   if (!v[0] || v[0] == g_ts_last0 || v[2] < v[0] || v[2] - v[0] > 100000000ULL) return;
   if (g_ts_last0 && v[0] > g_ts_last0 && v[0] - g_ts_last0 < 10000000ULL) { g_ts_per_sum += v[0] - g_ts_last0; g_ts_per_n++; }
   g_ts_last0 = v[0];
   uint64_t d = v[2] - v[0]; g_ts_n++; g_ts_sum += d; if (d > g_ts_max) g_ts_max = d;
   if (v[1] > v[0] && v[1] < v[2]) g_ts_cmp_sum += v[2] - v[1];
+  if (v[1] > v[0] && v[3] > v[1] && v[3] <= v[2]) { g_ts_cf_sum += v[3] - v[1]; g_ts_cf_n++; }
 }
 static void gpu_time_report(FILE *f) {
   if (!g_ts_n) return;
@@ -932,6 +961,8 @@ static void gpu_time_report(FILE *f) {
   double per = g_ts_per_n ? (double)g_ts_per_sum / g_ts_per_n / 100000.0 : 0;
   fprintf(f, "GPU, our list: average %.2f ms, max %.2f ms, vector part (+counter) %.2f ms (%lu frames; frame interval %.1f ms at 100 MHz)\n",
           g_ts_sum / (double)g_ts_n / 100000.0, g_ts_max / 100000.0, g_ts_cmp_sum / (double)g_ts_n / 100000.0, g_ts_n, per);
+  if (g_ts_cf_n) fprintf(f, "GPU, character fix passes: average %.2f ms (%lu frames)\n", g_ts_cf_sum / (double)g_ts_cf_n / 100000.0, g_ts_cf_n);
+  g_ts_cf_sum = g_ts_cf_n = 0;
   g_ts_n = g_ts_sum = g_ts_max = g_ts_cmp_sum = g_ts_per_sum = g_ts_per_n = 0;
 }
 /* troca de modo com o jogo rodando: a rotina no jogo desmonta (libera a memoria), depois aloca o tamanho do outro modo */
@@ -965,12 +996,12 @@ int main(void) {
   FILE *f = fopen("/data/lpz/mihawk.txt", "w"); if (!f) return 1;
   setvbuf(f, NULL, _IONBF, 0);
 #ifdef GK_LSFG_ONLY
-  char pack_status[384];
+  char pack_status[512];
   if (!lp_pack_load("/data/lpz/lossless.pack", pack_status, sizeof pack_status)) {
     fprintf(f, "LSFG private pack rejected: %s\n", pack_status);
     fclose(f); notify("gk-lzp-lsfg: missing or invalid lossless.pack"); return 1;
   }
-  g_has_lsfg = 1;
+  g_has_lsfg = 1; g_cf_avail = LG50.cf;
   fprintf(f, "LSFG private pack: %s; no Guard\n", pack_status);
 #endif
   #ifndef LPZ_HEADLESS
@@ -1457,11 +1488,12 @@ int main(void) {
       /* profundidade: a GPU conta, a cada quadro, quantas amostras de cada candidata tem conteudo (e[4] a escolhida,
        * e[5] a outra). Dirigindo, a do jogo esta cheia e a outra (do menu) vazia; se a escolhida ficar vazia 2 s e a
        * outra cheia, troca (tabelas refeitas). A que provar conteudo fica preferida nas buscas seguintes. */
-      if (!g_vg_hold && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {
+      if (!g_vg_hold && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES &&
+          (LP_PIPES[s.pipe_kind - 1]->need_ext || (LP_PIPES[s.pipe_kind - 1]->cf && g_set.fg))) {
         static int empty, logt = -100; int ei = -1;
         for (uint32_t i = 0; i < g_lp->nimages; i++) if (g_lp->images[i].w == 64 && g_lp->images[i].h == 1 && g_lp->images[i].fmt == 22) ei = (int)i;
-        uint32_t mx[6] = {0, 0, 0, 0, 0, 0}, e[6];
-        if (ei >= 0) for (int q = 0; q < 12; q++) { if (!kernel_proc_copyout(pid, lp_img_addr(ei), e, 24)) for (int z = 0; z < 6; z++) if (e[z] > mx[z]) mx[z] = e[z]; usleep(3000); }
+        uint32_t mx[12] = {0}, e[32] = {0};
+        if (ei >= 0) for (int q = 0; q < 12; q++) { if (!kernel_proc_copyout(pid, lp_img_addr(ei), e, sizeof e)) for (int z = 0; z < 12; z++) if (e[z] > mx[z]) mx[z] = e[z]; usleep(3000); }
         uint32_t smp = (mx[0] / 4u) * (mx[1] / 4u);
         if (smp && mx[4] > smp / 5u && !g_dp_good) { g_dp_good = g_ext_addr[1]; fprintf(f, "t=%d depth %#lx has content: preferred\n", t, g_dp_good); }
         /* The first gameplay candidate can become a menu/empty surface later.
@@ -1470,7 +1502,12 @@ int main(void) {
          * relative ratio as well as a minimum signal from the alternative. */
         empty = (smp && g_ext_addr[6] && mx[5] > smp / 20u &&
                  mx[4] < smp / 10u && (uint64_t)mx[4] * 12u < mx[5]) ? empty + 1 : 0;
-        if (t - logt >= 10) { logt = t; fprintf(f, "t=%d depth: chosen %#lx content %u, other %#lx content %u (of %u samples), changed %u\n", t, g_ext_addr[1], mx[4], g_ext_addr[6], mx[5], smp, mx[2]); }
+        if (t - logt >= 10) { logt = t; fprintf(f, "t=%d depth: chosen %#lx content %u, other %#lx content %u (of %u samples), changed %u\n", t, g_ext_addr[1], mx[4], g_ext_addr[6], mx[5], smp, mx[2]);
+          if (g_lp->cf && ei >= 0) { float dref; memcpy(&dref, &mx[8], 4);
+            fprintf(f, "t=%d character fix: render %ux%u (DRS40), texture %ux%u, moving %u, broken vectors %u of %u, her depth %.5f, %s\n",
+                    t, e[12], e[13], mx[0], mx[1], mx[3], mx[9], smp, dref,
+                    !e[15] ? "off in the menu" : smp && mx[9] * 10u > smp ? "idle (camera cut or menu)" :
+                    dref > 0.0f ? "active" : "idle (nobody near the centre)"); } }
         if (empty >= 2) {
           empty = 0;
           g_vg_hold = 1; apply_live(pid);  /* do not present while descriptors change */

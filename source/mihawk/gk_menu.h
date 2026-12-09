@@ -7,7 +7,7 @@
  *   L1 + R1 + Options  (hold 0.4 s)  frame generation on / off
  *   Up / Down select, Left / Right / Cross change, Circle back / close.
  *
- * Pages: Main (frame generation, frame-rate target, FPS lock, FPS counter, game patches), Game patches (built-in
+ * Pages: Main (frame generation, frame-rate target, FPS lock, FPS counter, character fix, game patches), Game patches (built-in
  * switches), XML patches (every entry boot3 found, switched with /data/lpz/switches/xml-<id>). The frame-rate target
  * and the game patches apply at the next game launch, after a cold reboot in this one-session build; the FPS lock
  * applies at once (it holds the game at this session's target, see mh_pace in blob.c).
@@ -35,7 +35,7 @@ int sceKernelGetSocSensorTemperature(int, int *);
 /* ---- persistent menu settings ---- */
 static int g_gk_lock;                       /* FPS lock (gk-menu.txt fps_lock) */
 static void gk_settings_load(FILE *log) {
-  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0;
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1;
   FILE *c = fopen(GK_MENU_CFG, "r");
   if (c) {
     char l[64]; int v;
@@ -43,16 +43,17 @@ static void gk_settings_load(FILE *log) {
       if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
       if (cfg_int(l, "fps_counter", &v)) g_set.fps = v != 0;
       if (cfg_int(l, "fps_lock", &v)) g_gk_lock = v != 0;
+      if (cfg_int(l, "char_fix", &v)) g_cf_on = v != 0;
     }
     fclose(c);
   }
-  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d (L1+R1+Touchpad opens the menu)\n",
-                   g_set.fg, g_set.fps, g_gk_lock);
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d (L1+R1+Touchpad opens the menu)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on);
 }
 static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
-  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\n", g_set.fg, g_set.fps, g_gk_lock);
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on);
   fflush(c); fsync(fileno(c));             /* on disk before a cold reboot */
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
@@ -158,7 +159,7 @@ static int gk_wrap(const char *s, int w, char out[][MH_UI_COLS + 1], int nl) {
 
 /* ---- pages ---- */
 enum { GP_MAIN, GP_PATCHES, GP_XML };
-enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_PATCHES, GM_CLOSE, GM_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
 #define GK_XML_ROWS 7                       /* rows 3..9; 10: state, 11-12: the note */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
@@ -352,6 +353,12 @@ static void gk_ui_build(void) {
     if (gk_lock_allowed(sfps)) gk_onoff_item(5, g_sel == GM_LOCK, "FPS lock", g_gk_lock);
     else gk_item(5, g_sel == GM_LOCK, "FPS lock", "40+", GV_INFO);
     gk_onoff_item(6, g_sel == GM_FPS, "Status bar", g_set.fps);
+#ifdef GK_CHARFIX
+    if (g_cf_avail) gk_onoff_item(7, g_sel == GM_CF, "Character fix", g_cf_on);
+    else gk_item(7, g_sel == GM_CF, "Character fix", "N/A", GV_INFO);
+#else
+    gk_item(7, g_sel == GM_CF, "Character fix", "N/A", GV_INFO);
+#endif
     ui_action(8, g_sel == GM_PATCHES, "Game patches  >");
     ui_action(9, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
@@ -364,6 +371,7 @@ static void gk_ui_build(void) {
         else snprintf(d, sizeof d, "     Off: the game may run past %d FPS.", sfps);
         break;
       case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
+      case GM_CF: snprintf(d, sizeof d, "     Player from the real frame (no cuts)."); break;
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
@@ -450,8 +458,8 @@ static void gk_menu_close(FILE *log) {
   g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
   gk_settings_save();
   if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
-  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
                    g_pcfg.perf_graphics, g_pcfg.xml);
   if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
@@ -504,6 +512,15 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
           if (log) fprintf(log, "gk menu: FPS lock %s at %d FPS\n", g_gk_lock ? "on" : "off", gk_session_fps());
           break;
         case GM_FPS: g_set.fps = !g_set.fps; break;
+        case GM_CF:
+#ifdef GK_CHARFIX
+          if (!g_cf_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
+          g_cf_on = !g_cf_on; gk_cf_push(pid);
+          if (log) fprintf(log, "gk menu: character fix %s\n", g_cf_on ? "on" : "off");
+#else
+          snprintf(g_msg, sizeof g_msg, "  Not in this build");
+#endif
+          break;
         case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
         case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;
       } else if (g_page == GP_PATCHES) switch (g_sel) {

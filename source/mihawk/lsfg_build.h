@@ -9,6 +9,9 @@
 #ifdef GK_MENU
 #include "gk/gk_theme.h"
 #endif
+#ifdef GK_CHARFIX
+#include "gk/gk_charfix.h"
+#endif
 static const struct lp_pipe LP50, LP65, LP75, LQ50, LH50;
 static struct lp_pipe LG50;
 static unsigned char *g_lsfg_pack;
@@ -130,10 +133,14 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   LG50.need_ext = h.need_ext;
   g_lsfg_pack = b;
 #ifdef GK_MENU
-  char theme[160];
+  char theme[160], cf[200] = "";
   gk_theme_apply(&LG50, theme, sizeof theme);
-  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s",
-           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme);
+#ifdef GK_CHARFIX
+  cf[0] = ';'; cf[1] = ' ';
+  gk_cf_apply(&LG50, cf + 2, sizeof cf - 2);
+#endif
+  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s%s",
+           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme, cf);
 #else
   snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation",
            h.nkernels, h.npasses, (unsigned long long)(h.total >> 20));
@@ -324,6 +331,7 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
     uint64_t table = g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + i) * (uint64_t)g_lp->table_sz;
     static const uint32_t zero3[3] = {0, 0, 0};
     int npush = (int)g_lp->kernels[p->k].npush;           /* overlay: 3 push (valores entram a cada quadro) */
+    if (!solo && ts_mid == 1 && p->push[0] != 0xEEEE0001u) { at = gpu_ts(at, mk + 0x218); ts_mid = 2; }  /* end of the character fix's passes */
     if (!solo && !ts_mid && p->push[0] == 0xEEEE0001u) { at = gpu_ts(at, mk + 0x208); ts_mid = 1; }   /* tempo: comeco da parte com vetores */
     if (p->cap == 2 && g_lp->xpush) { at = lp_emit(at, p, table, mk, val++, g_lp->xpush + 8 * i, npush); continue; }   /* MihawkGen: push fixos */
     if (p->cap && !cap[0]) cap[0] = (uint32_t)(at - w);              /* comeco da secao de captura */

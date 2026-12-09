@@ -14,6 +14,7 @@ struct lp_pipe {
   int cap_img[8], cap_w, cap_h, cap_x, cap_y, need_ext;
   /* MihawkGen + Guard: push fixos por passe (8 dwords, passes com cap = 2) e dados iniciais (pesos da rede) */
   const uint32_t *xpush; const unsigned char *init; uint32_t init_len; int init_img;   /* need_ext: usa as texturas do jogo (-20/-21) */   /* anterior, atual, gerado, vetores do jogo, profundidade do jogo */                   /* captura: anterior, atual, gerado (0 = sem) */
+  int cf;   /* the character fix passes are in (gk/gk_charfix.h): the injector keeps the game textures in step */
 };
 
 /* Private shader pack built locally from the player's Lossless.dll. */
