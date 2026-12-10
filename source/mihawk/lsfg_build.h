@@ -12,6 +12,9 @@
 #ifdef GK_CHARFIX
 #include "gk/gk_charfix.h"
 #endif
+#ifdef GK_SHARP
+#include "gk/gk_sharp.h"
+#endif
 static const struct lp_pipe LP50, LP65, LP75, LQ50, LH50;
 static struct lp_pipe LG50;
 static unsigned char *g_lsfg_pack;
@@ -133,14 +136,18 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   LG50.need_ext = h.need_ext;
   g_lsfg_pack = b;
 #ifdef GK_MENU
-  char theme[160], cf[200] = "";
+  char theme[160], cf[200] = "", sh[160] = "";
   gk_theme_apply(&LG50, theme, sizeof theme);
 #ifdef GK_CHARFIX
   cf[0] = ';'; cf[1] = ' ';
   gk_cf_apply(&LG50, cf + 2, sizeof cf - 2);
 #endif
-  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s%s",
-           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme, cf);
+#ifdef GK_SHARP
+  sh[0] = ';'; sh[1] = ' ';
+  gk_sh_apply(&LG50, sh + 2, sizeof sh - 2);
+#endif
+  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s%s%s",
+           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme, cf, sh);
 #else
   snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation",
            h.nkernels, h.npasses, (unsigned long long)(h.total >> 20));
@@ -316,6 +323,9 @@ static uint32_t g_prof_n, g_prof_pass[GK_PROF_MAX];
 static int lp_skip_idle(const struct lp_pass *p, int solo) {
 #ifdef GK_MENU
   if (solo || p->mode != 2) return 0;
+#ifdef GK_SHARP
+  if (!g_sharp && gk_sh_is_pass(p)) return 1;                             /* sharpening off */
+#endif
   if (!g_set.fps && g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) return 1;   /* status bar off */
   if (g_gk_km >= 0) {
     if (p->k == (uint32_t)g_gk_km) return 1;                              /* menu: never open while frame gen runs */

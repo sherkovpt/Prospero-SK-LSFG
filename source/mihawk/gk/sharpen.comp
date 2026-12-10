@@ -1,0 +1,131 @@
+#version 450
+// Sharpening (Prospero-SK-LSFG): AMD FidelityFX RCAS (Robust Contrast Adaptive Sharpening, FSR 1, MIT licence), run
+// IN PLACE on the real frame at the very start of our list, before LSFG reads it. LSFG then builds the generated frame
+// from two sharpened real frames, so real and generated frames come out equally sharp (no 40 Hz sharpness pulsing) for
+// the price of one sharpening per real frame. The status bar and the menu are drawn later and stay untouched.
+//
+// In place, without a 4K copy of the frame (33 MB): the frame is cut into 64x64 tiles, one 16x16 group per tile, each
+// thread 4x4 pixels. A group loads its tile once into shared memory (LDS, 10 bits a channel) with the ring of pixels
+// around it, waits for all its threads (barrier), and only then writes the sharpened tile back. RCAS reads the 4
+// neighbours of a pixel (up, down, left, right): inside the tile they come from LDS; across the tile's edge they belong to
+// another group, which may already have written them, so the ring comes from a copy of every tile's four edges made by
+// the pass before (2 MB). No pixel is ever read after another group wrote it.
+//   PASS 0 edges   each tile's top and bottom rows and left and right columns -> EDGE (256 words a tile)
+//   PASS 1 rcas    each tile: its pixels from the frame, the ring from EDGE, sharpened back into the frame
+// The level is UI buffer byte 5 (gk_menu.h GK_UI_SHARP): 0 off (every pass returns at once), 1 low, 2 medium, 3 high.
+// AMD's RCAS runs at its strongest (0 stops) and the level then takes 1, 1.6 or 2.2 times its step, the result kept
+// between the darkest and brightest of the pixel and its four neighbours: stronger than AMD's own range, still with no
+// halo past the contrast that is already there. Works on what the frame holds: 8-bit sRGB in SDR, 10-bit PQ in HDR (both
+// 0..1, close to perceptual, as RCAS expects). The compass bar and the minimap keep their pixels.
+// Bindings: 0 the real frame (-2, storage image in the display format), 1 the UI buffer (-11), 2 EDGE.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 0, rgba8) uniform image2D img;
+layout(std430, binding = 1) readonly buffer UI { uint w[]; } ui;
+layout(std430, binding = 2) buffer EDGE { uint e[]; } edge;
+
+const int W = 3840, H = 2160, T = 64, NTX = W / T, NTY = (H + T - 1) / T;   // 60 x 34 tiles (the last row 48 rows used)
+const uint TOP = 0u, BOT = 64u, LFT = 128u, RGT = 192u;                     // a tile's 256 words in EDGE
+uint level() { return (ui.w[1] >> 8) & 0xffu; }                             // byte 5
+uint tile_base(ivec2 t) { return uint(t.y * NTX + t.x) * 256u; }
+// 10 bits a channel: exact for 10-bit HDR; an 8-bit value comes back within 1/8 of a step
+uint pack(vec3 c) { uvec3 u = uvec3(clamp(c, 0.0, 1.0) * 1023.0 + 0.5); return u.r | (u.g << 10) | (u.b << 20); }
+vec3 unpack(uint v) { return vec3(uvec3(v, v >> 10, v >> 20) & 1023u) * (1.0 / 1023.0); }
+
+#if PASS == 0 // ---------------- the tiles' edges ----------------
+void main() {
+	if (level() == 0u) return;
+	ivec2 g = ivec2(gl_GlobalInvocationID.xy), tl = g >> 4, th = g & 15;
+	if (tl.x >= NTX || tl.y >= NTY) return;
+	ivec2 o = tl * T + th * 4;                  // this thread's 4x4 pixels
+	uint b = tile_base(tl);
+	for (int i = 0; i < 4; i++) {
+		if (th.y == 0 && o.y < H) edge.e[b + TOP + uint(th.x * 4 + i)] = pack(imageLoad(img, ivec2(o.x + i, o.y)).rgb);
+		if (th.y == 15 && o.y + 3 < H) edge.e[b + BOT + uint(th.x * 4 + i)] = pack(imageLoad(img, ivec2(o.x + i, o.y + 3)).rgb);
+		if (th.x == 0 && o.y + i < H) edge.e[b + LFT + uint(th.y * 4 + i)] = pack(imageLoad(img, ivec2(o.x, o.y + i)).rgb);
+		if (th.x == 15 && o.y + i < H) edge.e[b + RGT + uint(th.y * 4 + i)] = pack(imageLoad(img, ivec2(o.x + 3, o.y + i)).rgb);
+	}
+}
+
+#else // PASS == 1 ---------------- RCAS ----------------
+const int LW = T + 2;                           // the tile and its ring: LDS (x + 1, y + 1)
+shared uint L[LW * LW];
+int li(int x, int y) { return (y + 1) * LW + (x + 1); }
+const float RCAS_LIMIT = 0.25 - 1.0 / 16.0;    // AMD's FSR_RCAS_LIMIT
+// AMD FsrRcasF at 0 stops with FSR_RCAS_DENOISE: the lobe that sharpens as much as possible without leaving [min, max]
+// of the cross, smaller where the centre differs from the four around it like grain does. Then k times that step, kept
+// inside the cross's own [min, max].
+vec3 sharpen(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float k) {
+	vec3 mn4 = min(min(b, d), min(f, h)), mx4 = max(max(b, d), max(f, h));
+	vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1.0 / 1024.0));
+	vec3 hitMax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3(-1.0 / 1024.0));
+	vec3 l3 = max(-hitMin, hitMax);
+	float lobe = max(-RCAS_LIMIT, min(max(l3.r, max(l3.g, l3.b)), 0.0));
+	float bL = b.b * 0.5 + (b.r * 0.5 + b.g), dL = d.b * 0.5 + (d.r * 0.5 + d.g), eL = e.b * 0.5 + (e.r * 0.5 + e.g);
+	float fL = f.b * 0.5 + (f.r * 0.5 + f.g), hL = h.b * 0.5 + (h.r * 0.5 + h.g);
+	float nz = 0.25 * (bL + dL + fL + hL) - eL;
+	float rng = max(max(max(bL, dL), max(fL, hL)), eL) - min(min(min(bL, dL), min(fL, hL)), eL);
+	nz = clamp(abs(nz) / max(rng, 1.0 / 4096.0), 0.0, 1.0);
+	lobe *= -0.5 * nz + 1.0;
+	vec3 s = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+	return clamp(e + k * (s - e), min(mn4, e), max(mx4, e));
+}
+// the game's HUD with no depth of its own: the compass bar (as charfix.comp) and the minimap's rounded box (ps5-mvfg's
+// measured GTA VI geometry, github.com/Swordpdf/ps5-mvfg, GPL-3.0)
+bool hud(ivec2 p) {
+	if (p.x >= 1320 && p.x < 2520 && p.y >= 30 && p.y < 170) return true;
+	vec2 q = vec2(p) + 0.5;
+	return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 30.5;
+}
+void main() {
+	uint lv = level();
+	if (lv == 0u) return;                       // the same for the whole group: no thread waits at the barrier alone
+	const float K[4] = float[4](0.0, 1.0, 1.6, 2.2);
+	float k = K[min(lv, 3u)];
+	ivec2 g = ivec2(gl_GlobalInvocationID.xy), tl = g >> 4, th = g & 15;
+	bool live = tl.x < NTX && tl.y < NTY;
+	ivec2 a = th * 4, o = tl * T + a;           // this thread's 4x4 pixels: in the tile, in the frame
+	float al[16];                               // their alpha (kept as it is)
+	if (live) {
+		// rows past the frame's last are copies of it, so the last row's neighbour below is itself (clamp)
+		for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+			vec4 c = imageLoad(img, ivec2(o.x + i, min(o.y + j, H - 1)));
+			al[j * 4 + i] = c.a;
+			L[li(a.x + i, a.y + j)] = pack(c.rgb);
+		}
+		uint b = tile_base(tl);
+		for (int i = 0; i < 4; i++) {
+			// the ring: the neighbour tile's edge, or past the frame's border the frame's own border pixel (clamp)
+			if (th.y == 0) {
+				ivec2 p = ivec2(o.x + i, o.y);
+				L[li(a.x + i, -1)] = tl.y > 0 ? edge.e[tile_base(tl - ivec2(0, 1)) + BOT + uint(a.x + i)] : pack(imageLoad(img, p).rgb);
+			}
+			if (th.y == 15) {
+				ivec2 p = ivec2(o.x + i, min(o.y + 3, H - 1));
+				L[li(a.x + i, T)] = o.y + 4 < H ? edge.e[tile_base(tl + ivec2(0, 1)) + TOP + uint(a.x + i)] : pack(imageLoad(img, p).rgb);
+			}
+			int y = min(o.y + i, H - 1), ly = y - tl.y * T;
+			if (th.x == 0)
+				L[li(-1, a.y + i)] = tl.x > 0 ? edge.e[tile_base(tl - ivec2(1, 0)) + RGT + uint(ly)] : pack(imageLoad(img, ivec2(o.x, y)).rgb);
+			if (th.x == 15)
+				L[li(T, a.y + i)] = tl.x < NTX - 1 ? edge.e[tile_base(tl + ivec2(1, 0)) + LFT + uint(ly)] : pack(imageLoad(img, ivec2(o.x + 3, y)).rgb);
+		}
+	}
+	memoryBarrierShared();
+	barrier();                                   // the whole tile read before any of its threads writes
+	if (!live) return;
+	for (int j = 0; j < 4; j++) {
+		int y = o.y + j;
+		if (y >= H) break;
+		for (int i = 0; i < 4; i++) {
+			ivec2 p = ivec2(o.x + i, y);
+			if (hud(p)) continue;
+			int x = a.x + i, ty = a.y + j;
+			vec3 e = unpack(L[li(x, ty)]);
+			vec3 s = sharpen(unpack(L[li(x, ty - 1)]), unpack(L[li(x - 1, ty)]), e, unpack(L[li(x + 1, ty)]), unpack(L[li(x, ty + 1)]), k);
+			vec3 df = abs(s - e);
+			if (max(df.r, max(df.g, df.b)) < 1.0 / 2048.0) continue;   // flat: the pixel would not change
+			imageStore(img, p, vec4(s, al[j * 4 + i]));
+		}
+	}
+}
+#endif

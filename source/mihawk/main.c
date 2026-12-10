@@ -131,6 +131,9 @@ static void notify(const char *msg) {
 #include "menu_logic.h"
 static int g_cf_on = 1, g_cf_avail, g_cf_dirty;   /* dirty: switched in the menu, the lists are rebuilt with / without its passes */
 static int g_bar_dirty;                          /* status bar switched in the menu: lists rebuilt with / without its passes */
+/* sharpening (gk/gk_sharp.h): 0 off, 1 low, 2 medium, 3 high (UI buffer byte 5); dirty: switched between off and on in
+ * the menu, the frame generation lists are rebuilt with / without its passes */
+static int g_sharp, g_sharp_dirty, g_sh_avail;   /* avail: the passes are in the pack (gk_sh_apply) */
 static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
@@ -907,7 +910,10 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   int ok = upload(pid, g_va + g_lp->off_tables, tables, tbl_bytes, f, "tabelas") == 0;
 #ifdef GK_MENU
-  const int dyn = g_gk_ko >= 0;                         /* the status bar's passes come and go with its switch */
+  int dyn = g_gk_ko >= 0;                               /* the status bar's passes come and go with its switch */
+#ifdef GK_SHARP
+  dyn |= g_sh_k0 >= 0;                                  /* so do the sharpening's */
+#endif
 #else
   const int dyn = 0;
 #endif
@@ -1006,8 +1012,8 @@ static void gpu_prof_report(FILE *f) {
     g_prof_bad = 0; return;
   }
   const double ms = 1.0 / ((double)g_prof_cnt * 100000.0);    /* 100 MHz clock (gpu_time_report) */
-  enum { G_NET, G_GEN, G_BOX, G_CF, G_BAR, G_MENU, G_OTHER, G_N };
-  static const char *const NAME[G_N] = {"LSFG motion network", "LSFG generate", "box copies", "character fix", "status bar", "menu", "other"};
+  enum { G_NET, G_GEN, G_BOX, G_CF, G_SH, G_BAR, G_MENU, G_OTHER, G_N };
+  static const char *const NAME[G_N] = {"LSFG motion network", "LSFG generate", "box copies", "character fix", "sharpening", "status bar", "menu", "other"};
   double grp[G_N] = {0}, tot = 0;
   int gen = -1;                                           /* the first pass that writes the generated frame */
   for (uint32_t i = 0; i < g_lp->npasses && gen < 0; i++) {
@@ -1020,6 +1026,9 @@ static void gpu_prof_report(FILE *f) {
     if (g_lp->kernels[p->k].npush == 6 && p->nbind == 2) g = G_BOX;
 #ifdef GK_CHARFIX
     else if (gk_cf_is_pass(p)) g = G_CF;
+#endif
+#ifdef GK_SHARP
+    else if (gk_sh_is_pass(p)) g = G_SH;
 #endif
 #ifdef GK_MENU
     else if (g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) g = G_BAR;
@@ -1106,6 +1115,9 @@ int main(void) {
     fclose(f); notify("gk-lzp-lsfg: missing or invalid lossless.pack"); return 1;
   }
   g_has_lsfg = 1; g_cf_avail = LG50.cf;
+#ifdef GK_SHARP
+  g_sh_avail = g_sh_k0 >= 0;
+#endif
   fprintf(f, "LSFG private pack: %s; no Guard\n", pack_status);
 #endif
   #ifndef LPZ_HEADLESS
@@ -1384,6 +1396,7 @@ int main(void) {
   if (g_hdr) notify("gk-lpz: HDR pipeline selected; checking generated frames");
 #ifdef GK_MENU
   gk_hdr_push(pid, g_hdr);
+  gk_sharp_push(pid);
 #endif
   g_stg = s.stg;
   if (s.stage == 3 && g_stg) {   /* teste da area de passagem: 64 bytes ida e volta */
@@ -1605,6 +1618,15 @@ int main(void) {
         int r = lsfg_rebuild(pid, f, &s);
         g_vg_hold = held; apply_live(pid);
         fprintf(f, "t=%d status bar %s: lists rebuilt %s its passes ok=%d\n", t, g_set.fps ? "on" : "off", g_set.fps ? "with" : "without", r);
+      }
+#endif
+#ifdef GK_SHARP
+      if (g_sharp_dirty && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && g_lp && g_sh_k0 >= 0) {   /* sharpening off / on: lists without / with its passes */
+        g_sharp_dirty = 0; int held = g_vg_hold;
+        g_vg_hold = 1; apply_live(pid);
+        int r = lsfg_rebuild(pid, f, &s);
+        g_vg_hold = held; apply_live(pid);
+        fprintf(f, "t=%d sharpening %d: lists rebuilt %s its passes ok=%d\n", t, g_sharp, g_sharp ? "with" : "without", r);
       }
 #endif
       /* profundidade: a GPU conta, a cada quadro, quantas amostras de cada candidata tem conteudo (e[4] a escolhida,

@@ -34,8 +34,9 @@ int sceKernelGetSocSensorTemperature(int, int *);
 
 /* ---- persistent menu settings ---- */
 static int g_gk_lock;                       /* FPS lock (gk-menu.txt fps_lock) */
+static const char *const GK_SHARP_NAME[4] = {"Off", "Low", "Medium", "High"};
 static void gk_settings_load(FILE *log) {
-  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1;
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1; g_sharp = 0;
   FILE *c = fopen(GK_MENU_CFG, "r");
   if (c) {
     char l[64]; int v;
@@ -44,16 +45,17 @@ static void gk_settings_load(FILE *log) {
       if (cfg_int(l, "fps_counter", &v)) g_set.fps = v != 0;
       if (cfg_int(l, "fps_lock", &v)) g_gk_lock = v != 0;
       if (cfg_int(l, "char_fix", &v)) g_cf_on = v != 0;
+      if (cfg_int(l, "sharpness", &v) && v >= 0 && v <= 3) g_sharp = v;
     }
     fclose(c);
   }
-  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d (L1+R1+Touchpad opens the menu)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on);
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d sharpness=%d (L1+R1+Touchpad opens the menu)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp);
 }
 static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
-  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on);
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\nsharpness=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp);
   fflush(c); fsync(fileno(c));             /* on disk before a cold reboot */
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
@@ -159,7 +161,7 @@ static int gk_wrap(const char *s, int w, char out[][MH_UI_COLS + 1], int nl) {
 
 /* ---- pages ---- */
 enum { GP_MAIN, GP_PATCHES, GP_XML };
-enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_SHARP, GM_PATCHES, GM_CLOSE, GM_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
 #define GK_XML_ROWS 7                       /* rows 3..9; 10: state, 11-12: the note */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
@@ -339,10 +341,17 @@ static void gk_hdr_push(pid_t pid, int hdr) {
   g_gk_hdr = hdr; g_ui[GK_UI_HDR] = (uint8_t)hdr;
   kernel_proc_copyin(pid, &g_ui[GK_UI_HDR], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_HDR, 1);
 }
+/* UI buffer byte 5: the sharpening level (gk/sharpen.comp: 0 off, 1 low, 2 medium, 3 high), read by its passes every frame */
+#define GK_UI_SHARP 5
+static void gk_sharp_push(pid_t pid) {
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp;
+  kernel_proc_copyin(pid, &g_ui[GK_UI_SHARP], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_SHARP, 1);
+}
 static void gk_ui_build(void) {
   memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   g_ui[GK_UI_HDR] = (uint8_t)g_gk_hdr;
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp;
   char v[96], d[96];
   if (g_page == GP_MAIN) {
     ui_line(0, 5, "  PROSPERO-SK-LSFG  ·  GTA VI");
@@ -359,8 +368,14 @@ static void gk_ui_build(void) {
 #else
     gk_item(7, g_sel == GM_CF, "Character fix", "N/A", GV_INFO);
 #endif
-    ui_action(8, g_sel == GM_PATCHES, "Game patches  >");
-    ui_action(9, g_sel == GM_CLOSE, "Save and close");
+#ifdef GK_SHARP
+    if (g_sh_avail) gk_item(8, g_sel == GM_SHARP, "Sharpness", GK_SHARP_NAME[g_sharp], g_sharp ? GV_NUM : GV_OFF);
+    else gk_item(8, g_sel == GM_SHARP, "Sharpness", "N/A", GV_INFO);
+#else
+    gk_item(8, g_sel == GM_SHARP, "Sharpness", "N/A", GV_INFO);
+#endif
+    ui_action(9, g_sel == GM_PATCHES, "Game patches  >");
+    ui_action(10, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
     switch (g_sel) {
       case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
@@ -372,6 +387,7 @@ static void gk_ui_build(void) {
         break;
       case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
       case GM_CF: snprintf(d, sizeof d, "     Player from the real frame (no cuts)."); break;
+      case GM_SHARP: snprintf(d, sizeof d, "     AMD RCAS on real and generated frames."); break;
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
@@ -458,8 +474,8 @@ static void gk_menu_close(FILE *log) {
   g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
   gk_settings_save();
   if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
-  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d sharpness=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
                    g_pcfg.perf_graphics, g_pcfg.xml);
   if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
@@ -523,6 +539,18 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
           snprintf(g_msg, sizeof g_msg, "  Not in this build");
 #endif
           break;
+        case GM_SHARP: {
+#ifdef GK_SHARP
+          if (!g_sh_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
+          const int was = g_sharp;
+          g_sharp = (g_sharp + 4 + d) % 4; gk_sharp_push(pid);
+          if (!was != !g_sharp) g_sharp_dirty = 1;     /* off <-> on: the frame generation lists change */
+          if (log) fprintf(log, "gk menu: sharpness %s\n", GK_SHARP_NAME[g_sharp]);
+#else
+          snprintf(g_msg, sizeof g_msg, "  Not in this build");
+#endif
+          break;
+        }
         case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
         case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;
       } else if (g_page == GP_PATCHES) switch (g_sel) {
