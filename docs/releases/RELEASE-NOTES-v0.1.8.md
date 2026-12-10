@@ -2,10 +2,11 @@
 
 ## What's new
 
-- **Steady subtitles in conversations.** With the character fix on, the subtitles at the bottom of the
-  screen shook and ghosted when people stood close to the camera: they have no depth or motion of their
-  own, so the fix took them for part of the person behind. The fix now looks for the player only down to
-  80 % of the screen's height, above the subtitles. The player's head and hair stay protected.
+- **Steady subtitles in conversations.** Subtitles are drawn over the scene with no depth or motion
+  vectors of their own. With a person close to the camera, the character fix's depth mask took them for
+  part of that person and moved them with that person's motion, so they shook and ghosted. The mask's
+  centre window (`charfix-window`) now ends at 80 % of the screen height, about 84 % with the 48 px the
+  mask grows by. The subtitles are left to LSFG, and the player's head and hair keep the fix.
 
 If you made `/data/lpz/switches/charfix-window` for testing, delete it to get the new default
 (`250 750 0 800`), or put `800` as its last number.

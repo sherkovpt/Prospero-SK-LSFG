@@ -2,15 +2,19 @@
 
 ## What's new
 
-- **Lighter on the GPU.** About 0.5 ms less GPU time per real frame than v0.1.6, with the same image:
-  - LSFG's motion passes no longer write back and empty the GPU's whole L2 cache after each pass, only
-    at the start and the end of each frame's work: about 0.81 ms, down from 1.09 ms.
-  - The character fix looks for the player in the middle half of the screen, and works only inside the
-    box around her: about 0.5 ms, down from 0.75 ms, and almost nothing with nobody near the centre.
-  - The menu's passes are no longer in the frame generation work (the menu pauses frame generation
-    anyway), and with the **Status bar** Off its passes leave it too.
-- **Closing the menu:** the panel leaves the screen a moment before frame generation comes back, so no
-  trace of it is blended into the first generated frame.
+- **Lighter on the GPU.** About 0.5 ms less GPU time per real frame than v0.1.6, with the same image,
+  measured per pass with GPU timestamps on the console (`gpu-profile` below):
+  - LSFG's motion passes: the barrier between two passes now only invalidates the caches
+    (GLV/GL1/GL2). The full L2 write-back runs once at the start and once at the end of each frame's
+    work, instead of after every pass. 1.09 ms → 0.81 ms.
+  - Character fix: the player is looked for inside a centre window, which keeps walls, cars and people
+    at the player's distance at the sides out of the mask. The record, fix and depth-save passes run a
+    fixed number of thread groups that walk only the box around the grown mask, so with nobody near the
+    centre they finish at once. About 0.75 ms → 0.5 ms.
+  - The menu's passes are left out of the frame generation command lists (the menu pauses frame
+    generation anyway). So are the status bar's when the **Status bar** is Off.
+- **Closing the menu.** The panel leaves the screen 120 ms before frame generation resumes, so no trace
+  of it is blended into the first generated frame.
 
 For testers (optional files in `/data/lpz/switches/`, read when the game starts):
 
