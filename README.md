@@ -29,7 +29,12 @@
 
 ## What's new
 
-### 9 December 2026 · v0.1.5 to v0.1.7
+### 10 December 2026 · v0.1.8
+
+- **Steady subtitles in conversations:** with the character fix on, the subtitles no longer shake or
+  ghost when people stand close to the camera.
+
+### 9 December 2026 · v0.1.6 to v0.1.7
 
 **v0.1.7**
 
@@ -42,11 +47,6 @@
 - **Character fix works through explosions, fire and smoke:** the player's head no longer cuts there.
 - **Lighter:** the character fix costs less GPU time, and none at all when it is off.
 - **Smaller status bar:** a small see-through bar at the top centre that no longer covers the health bar.
-
-**v0.1.5**
-
-- **Character fix:** no more cuts and flicker on the player's head and hair in generated frames when
-  the camera turns fast. On by default; the menu's new **Character fix** row turns it off.
 
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
