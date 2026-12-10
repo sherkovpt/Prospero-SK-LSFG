@@ -133,7 +133,7 @@ static int g_cf_on = 1, g_cf_avail, g_cf_dirty;   /* dirty: switched in the menu
 static int g_bar_dirty;                          /* status bar switched in the menu: lists rebuilt with / without its passes */
 /* sharpening (gk/gk_sharp.h): 0 off, 1 low, 2 medium, 3 high (UI buffer byte 5); dirty: switched between off and on in
  * the menu, the frame generation lists are rebuilt with / without its passes */
-static int g_sharp, g_sharp_dirty, g_sh_avail;   /* avail: the passes are in the pack (gk_sh_apply) */
+static int g_sharp, g_colour, g_sharp_dirty, g_sh_avail;   /* avail: the passes are in the pack (gk_sh_apply); colour shares them */
 static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
@@ -598,6 +598,31 @@ static void gk_cf_push(pid_t pid) {
 #else
 static void gk_cf_push(pid_t pid) { (void)pid; }
 #endif
+#ifdef GK_POST
+/* UI mask and scene cuts (gk/gk_post.h): UIB's control words and histograms cleared, the switches in word 3 */
+static int g_po_ready;   /* UIB initialised in this pipe */
+static void gk_po_push(pid_t pid, FILE *f) {
+  g_po_ready = 0;
+  if (g_lp != &LG50 || g_po_img < 0 || !g_va) return;
+  static uint32_t w[256];
+  memset(w, 0, sizeof w); w[3] = g_po_en;
+  g_po_ready = kernel_proc_copyin(pid, w, lp_img_addr(g_po_img), sizeof w) == 0;
+  fprintf(f, "UI mask and scene cuts: control words set (switches %#x) ok=%d, UI layer %#lx\n", g_po_en, g_po_ready, g_ext_addr[7]);
+}
+/* once every 10 s in the log: what the passes did since the last line */
+static void gk_po_log(pid_t pid, FILE *f, int t) {
+  if (!g_po_ready || g_lp != &LG50) return;
+  uint32_t w[19]; static uint32_t prev[19];
+  if (kernel_proc_copyout(pid, lp_img_addr(g_po_img), w, sizeof w)) return;
+  float hi; memcpy(&hi, &w[7], 4);
+  fprintf(f, "t=%d UI mask: used in %u of %u frames, coverage now %.1f %%; scene cuts: %u (highest distance %.2f; distances by 0.1:",
+          t, w[5] - prev[5], w[6] - prev[6], w[18] * 100.0 / (3840.0 * 2160.0), w[4] - prev[4], hi);
+  for (int b = 8; b < 18; b++) fprintf(f, " %u", w[b] - prev[b]);
+  fprintf(f, ")\n");
+  memcpy(prev, w, sizeof w);
+  uint32_t z = 0; kernel_proc_copyin(pid, &z, lp_img_addr(g_po_img) + 7 * 4, 4);
+}
+#endif
 static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   g_va = s->va; g_lp = LP_PIPES[s->pipe_kind - 1];
   g_vg_hold = 0;
@@ -657,6 +682,9 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   free(code); free(tables); free(streams);
   if (ok && s->pipe_kind == 9) lp_dbl_setup(pid, f, s);   /* quadro extra (so com o 4o buffer) */
   if (ok) gk_cf_push(pid);
+#ifdef GK_POST
+  if (ok) gk_po_push(pid, f);
+#endif
   if (ok) pipe_publish(pid, s);
   return ok;
 }
@@ -743,6 +771,9 @@ static int ext_scan(pid_t pid, FILE *f) {
   sz = sz * 4 / 3; char *map = malloc(sz);
   if (!map || sysctl(mib, 4, map, &sz, NULL, 0)) { free(map); return 0; }
   static struct ext_c c[256]; int nc = 0;
+  /* GTA VI's UI layer (gk/gk_post.h): 3840x2160 RGBA8, its descriptor's words 1..3 as ps5-mvfg found them
+   * (github.com/Swordpdf/ps5-mvfg, dcbprobe.inc); the address differs per console and render profile */
+  struct { uint64_t base; uint32_t n, d[8]; } uil[8]; int nu = 0;
   const uint32_t CH = 1 << 20; uint8_t *buf = malloc(CH);
   time_t t0 = time(NULL); uint64_t total = 0; int early = 0;
   for (char *p = map; buf && p < map + sz && !early;) {
@@ -765,6 +796,10 @@ static int ext_scan(pid_t pid, FILE *f) {
         uint32_t w = ((w2 & 0x3fff) << 2 | w1 >> 30) + 1, h = ((w2 >> 14) & 0x3fff) + 1;
         if (w < 1280 || h < 720 || w > 3840 || h > 2160 || (long)w * 9 - (long)h * 16 > (long)w / 8 || (long)h * 16 - (long)w * 9 > (long)w / 8) continue;
         uint64_t base = ((uint64_t)wv[i] << 8) | ((uint64_t)(w1 & 0xff) << 40);
+        if ((w1 & ~0xffu) == 0xc3800000u && w2 == 0x021bc3bfu && w3 == 0x91b00facu) {
+          int u; for (u = 0; u < nu; u++) if (uil[u].base == base) { uil[u].n++; break; }
+          if (u == nu && nu < 8) { uil[nu].base = base; uil[nu].n = 1; for (int q = 0; q < 8; q++) uil[nu].d[q] = wv[i + q]; nu++; }
+        }
         int j; for (j = 0; j < nc; j++) if (c[j].base == base && c[j].fmt == fmt) { c[j].n++; break; }
         if (g_ext_quick && j < nc && fmt == 29 && c[j].n >= 30) { early = 1; break; }
         if (j == nc && nc < 256) { c[nc] = (struct ext_c){base, fmt, sw, w, h, 1, {0}}; for (int q = 0; q < 8; q++) c[nc].d[q] = wv[i + q]; nc++; }
@@ -805,6 +840,20 @@ static int ext_scan(pid_t pid, FILE *f) {
     g_ext_addr[e] = c[bj].base; g_ext_w[e] = c[bj].w; g_ext_h[e] = c[bj].h; g_ext_sw[e] = c[bj].sw; g_ext_fmt[e] = c[bj].fmt; g_ext_n[e] = c[bj].n;
     for (int q = 0; q < 8; q++) g_ext_desc[e][q] = c[bj].d[q];
     fprintf(f, "  HUD-free scene? candidate %d: %#lx format %u refs %u\n", e - 2, c[bj].base, c[bj].fmt, c[bj].n);
+  }
+  {
+    int bu = -1; for (int u = 0; u < nu; u++) if (bu < 0 || uil[u].n > uil[bu].n) bu = u;
+    if (bu >= 0) {   /* kept when a later search misses it: the layer stays for the session */
+      g_ext_addr[7] = uil[bu].base; g_ext_w[7] = 3840; g_ext_h[7] = 2160; g_ext_sw[7] = 27; g_ext_fmt[7] = 56; g_ext_n[7] = uil[bu].n;
+      for (int q = 0; q < 8; q++) g_ext_desc[7][q] = uil[bu].d[q];
+      fprintf(f, "  UI layer: %#lx refs %u (%d address%s with its signature)\n", uil[bu].base, uil[bu].n, nu, nu == 1 ? "" : "es");
+    } else if (!g_ext_addr[7]) {
+      fprintf(f, "  UI layer: not found; 4K RGBA8 descriptors seen:");
+      int shown = 0;
+      for (int j = 0; j < nc && shown < 4; j++) if (c[j].fmt == 56 && c[j].w == 3840 && c[j].h == 2160) {
+        fprintf(f, " [%#lx refs %u:", c[j].base, c[j].n); for (int q = 1; q < 4; q++) fprintf(f, " %08x", c[j].d[q]); fprintf(f, "]"); shown++; }
+      fprintf(f, "\n");
+    }
   }
   fprintf(f, "scan: %.0f MiB in %ld s%s\n", total / 1048576.0, (long)(time(NULL) - t0),
           early ? " (stopped early: vector texture at 30 references)" : "");
@@ -1012,8 +1061,9 @@ static void gpu_prof_report(FILE *f) {
     g_prof_bad = 0; return;
   }
   const double ms = 1.0 / ((double)g_prof_cnt * 100000.0);    /* 100 MHz clock (gpu_time_report) */
-  enum { G_NET, G_GEN, G_BOX, G_CF, G_SH, G_BAR, G_MENU, G_OTHER, G_N };
-  static const char *const NAME[G_N] = {"LSFG motion network", "LSFG generate", "box copies", "character fix", "sharpening", "status bar", "menu", "other"};
+  enum { G_NET, G_GEN, G_BOX, G_CF, G_SH, G_PO, G_BAR, G_MENU, G_OTHER, G_N };
+  static const char *const NAME[G_N] = {"LSFG motion network", "LSFG generate", "box copies", "character fix", "sharpening and colour",
+                                        "UI mask and scene cuts", "status bar", "menu", "other"};
   double grp[G_N] = {0}, tot = 0;
   int gen = -1;                                           /* the first pass that writes the generated frame */
   for (uint32_t i = 0; i < g_lp->npasses && gen < 0; i++) {
@@ -1029,6 +1079,9 @@ static void gpu_prof_report(FILE *f) {
 #endif
 #ifdef GK_SHARP
     else if (gk_sh_is_pass(p)) g = G_SH;
+#endif
+#ifdef GK_POST
+    else if (gk_po_is_pass(p)) g = G_PO;
 #endif
 #ifdef GK_MENU
     else if (g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) g = G_BAR;
@@ -1586,18 +1639,18 @@ int main(void) {
       if (!access("/data/lpz/gravar", F_OK)) { remove("/data/lpz/gravar"); record(pid, f, &s); RD(); }
       if (t == 20 || (t > 0 && t % 120 == 0)) space_report(f, &s);
       if (g_vg_hold && s.stage == 5 && t % 5 == 0 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {
-        uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2];
+        uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2], a7 = g_ext_addr[7];
         if (ext_scan(pid, f) && ext_ready() && ext_fits(LP_PIPES[s.pipe_kind - 1])) {
-          int r = (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) ? lsfg_rebuild(pid, f, &s) : 1;
+          int r = (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2 || g_ext_addr[7] != a7) ? lsfg_rebuild(pid, f, &s) : 1;
           if (r) { g_vg_hold = 0; apply_live(pid); t_vg_on = t; fprintf(f, "t=%d game vectors ready: frame gen on\n", t);
                    notify("LPZ Framegen: ready - frame generation ON"); }
         }
         RD();
       }
       if (!g_vg_hold && t_vg_on >= 0 && (t == t_vg_on + 30 || t == t_vg_on + 120) && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {
-        uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2];
+        uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2], a7 = g_ext_addr[7];
         fprintf(f, "t=%d searching the game textures again\n", t);
-        if (ext_scan(pid, f) && (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) && ext_fits(g_lp)) {
+        if (ext_scan(pid, f) && (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2 || g_ext_addr[7] != a7) && ext_fits(g_lp)) {
           int r = lsfg_rebuild(pid, f, &s); fprintf(f, "  texturas mudaram: tabelas e listas refeitas ok=%d\n", r);
         }
         RD();
@@ -1626,7 +1679,22 @@ int main(void) {
         g_vg_hold = 1; apply_live(pid);
         int r = lsfg_rebuild(pid, f, &s);
         g_vg_hold = held; apply_live(pid);
-        fprintf(f, "t=%d sharpening %d: lists rebuilt %s its passes ok=%d\n", t, g_sharp, g_sharp ? "with" : "without", r);
+        fprintf(f, "t=%d sharpening %d, colour %d: lists rebuilt %s their passes ok=%d\n", t, g_sharp, g_colour, g_sharp || g_colour ? "with" : "without", r);
+      }
+#endif
+#ifdef GK_POST
+      if (t > 0 && t % 10 == 0) gk_po_log(pid, f, t);
+      /* the UI layer not found yet (the quick search stops early): a full search now and then, the lists rebuilt with it */
+      if (g_po_ready && !g_ext_addr[7] && s.stage == 5 && (t == 45 || t == 90 || t == 180 || t == 300) && ext_fits(g_lp)) {
+        fprintf(f, "t=%d UI layer: searching\n", t);
+        g_ext_quick = 0;
+        if (ext_scan(pid, f) && g_ext_addr[7]) {
+          int held = g_vg_hold; g_vg_hold = 1; apply_live(pid);
+          int r = lsfg_rebuild(pid, f, &s);
+          g_vg_hold = held; apply_live(pid);
+          fprintf(f, "t=%d UI layer found: lists rebuilt ok=%d\n", t, r);
+        }
+        RD();
       }
 #endif
       /* profundidade: a GPU conta, a cada quadro, quantas amostras de cada candidata tem conteudo (e[4] a escolhida,

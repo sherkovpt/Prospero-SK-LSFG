@@ -2,8 +2,10 @@
 
 Prospero-SK-LSFG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
-- an **in-game overlay menu** in a sunset-neon theme and a small see-through **status bar** at the top
+- an **in-game overlay menu** in a sunset-glass theme and a small see-through **status bar** at the top
   centre of the screen, drawn into the game's frame (see [Theme](#theme));
+- **picture passes** of its own: the HUD from the real frame in generated frames, camera cuts, sharpness
+  and colour (see [Picture](#picture));
 - a **frame-rate target** (30, 40 or 50 real FPS) and an **FPS lock** that holds the game at it;
 - **switchable built-in game patches**;
 - the player's own **game patches in the PS Patch System's XML format**, applied by this payload
@@ -31,13 +33,14 @@ panel never flickers between real and generated frames. It starts again when the
 
 | Page | Rows |
 | --- | --- |
-| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Character fix (On/Off, applies at once), Game patches >, Save and close |
+| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Character fix (On/Off, applies at once), Sharpness (Off / Low / Medium / High), Colour (Off / Subtle / Vivid / Cinema), Game patches >, Save and close |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
 | **XML patches** | One row per entry found at this launch, with On / Off / N/A. Below the list: the entry's state at this launch and its note (or why it was skipped) over two lines, and a warning when it conflicts with another entry that is on |
 
 Files written by the menu:
 
-- `/data/lpz/gk-menu.txt`: `frame_gen=`, `fps_counter=`, `fps_lock=`. These apply immediately.
+- `/data/lpz/gk-menu.txt`: `frame_gen=`, `fps_counter=`, `fps_lock=`, `char_fix=`, `sharpness=` (0 to 3),
+  `colour=` (0 to 3). These apply immediately.
 - `/data/lpz/gk-patches.txt`: `motion_blur_off=`, `weather_fix=`, `perf_graphics=`, `xml_patches=`,
   `target_fps=` (30, 40 or 50).
 - `/data/lpz/switches/xml-<id>`: an empty file means that XML entry is switched on.
@@ -47,7 +50,12 @@ Every change is written to these files at once, so a cold reboot with the menu s
 Optional files for testing, read when the game starts:
 
 - `/data/lpz/switches/gpu-profile`: GPU time per pass and per part (LSFG motion network, LSFG generate,
-  character fix, status bar), written to `/data/lpz/mihawk.txt` every 10 seconds.
+  character fix, sharpening and colour, UI mask and scene cuts, status bar), written to
+  `/data/lpz/mihawk.txt` every 10 seconds.
+- `/data/lpz/switches/no-ui-mask`, `/data/lpz/switches/no-scene-cuts`: leave out the HUD mask or the
+  camera cut handling (both: their passes are not added).
+- `/data/lpz/switches/ui-mask-debug`: tints what they change, cyan where the HUD comes from the real
+  frame and magenta on a generated frame replaced at a camera cut.
 - `/data/lpz/switches/charfix-window`: a text file with four numbers, `left right top bottom` in
   thousandths of the screen, the area where the character fix looks for the player. Default
   `250 750 0 800` (the middle half of the width, down to 80 % of the height so the subtitles stay out of
@@ -86,13 +94,48 @@ launch comes after a cold reboot.
 - Fewer real FPS (30 / 60) means larger jumps between real frames, so LSFG shows more artefacts
   around moving edges, such as the character's outline when the camera turns quickly.
 
+## Picture
+
+These passes are added to the private pack at load (nothing in the pack file changes). `mihawk.txt` logs
+what they do every 10 seconds (`UI mask: ...`).
+
+- **HUD from the real frame.** GTA VI draws its whole UI into a 3840×2160 RGBA8 layer before composing
+  it over the picture. The texture search finds that layer by its descriptor (the signature from
+  ps5-mvfg's notes; the address differs per console and render profile, and the log shows
+  `UI layer: ...`). After LSFG and the character fix, five passes run:
+  1. *bits*: the layer's alpha becomes a 1-bit mask of 4×4 blocks (960×540, one ballot per wave of 32
+     blocks), and one word per 128×32 tile says whether it has any UI. The last frame's mask is kept.
+  2. *hist*: 16-bin colour histograms of the two real frames, 128×72 samples each.
+  3. *decide*: the mask is used when it covers under 35 % of the screen (a full-screen menu is not
+     taken for HUD); a histogram distance above 0.55 is a camera cut.
+  4. *apply*: in the generated frame, every block where this or the last frame's mask has UI, grown by
+     one block, takes the real frame's pixels. Groups with no UI tile near leave at once.
+  5. *cut*: on a cut, the generated frame becomes the previous real frame, so no blend of two shots is
+     shown.
+
+  Together they cost 0.17 to 0.24 ms per real frame on a base PS5. If the layer is not found, the mask
+  stays empty and nothing changes.
+- **Sharpness.** AMD FidelityFX RCAS (MIT), run in place on each real frame at the start of the list,
+  before LSFG reads it. Real and generated frames are then equally sharp, for one sharpening per real
+  frame. The frame is cut into 64×64 tiles, each loaded into shared memory with a ring of neighbours
+  taken from a 2 MB copy of all tile edges, so no pixel is read after another group wrote it. Low,
+  Medium and High take 1, 1.6 and 2.2 times RCAS's step, kept between the darkest and brightest of the
+  pixel and its four neighbours (no halo). The compass bar and the minimap are left alone. About 0.44 ms.
+- **Colour.** Subtle, Vivid or Cinema: vibrance (the less saturated colours lifted most; Cinema slightly
+  desaturates) and an S curve on the luma, the colour scaled with it so hues stay. Cinema also warms the
+  highlights and cools the shadows in SDR. In HDR the curve stays below PQ 0.58 (about 200 nits). It runs
+  in the sharpening's passes; with the sharpness Off, each pixel is graded alone.
+
 ## Theme
 
 The panel and the status bar are drawn by `source/mihawk/gk/menu_gk.comp` and `overlay_gk.comp`.
 At load, mihawk appends their code after the pack's code and points the pack's `menu` and `overlay`
 kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
 
-- The panel keeps the bindings and the 1472×1088 box of the pack's menu.
+- The panel keeps the bindings and the 1472×1088 box of the pack's menu. It is dark glass over the
+  game with a thin sunset rim (pink, orange, amber) and a soft glow; a bold title in the same gradient
+  with a small striped sun; a state line (real and shown FPS, HDR or SDR); hairline dividers; every
+  value in a pill of its colour, and the selected row in a glowing outline with arrows in its pill.
 - The bar is drawn in every frame, real and generated. The pack's save/restore of the old counter box
   is dropped: it repainted the frame on screen while the next was generated, and the bar blinked when
   the scan-out reached the top rows during that time. A generated frame therefore already holds the

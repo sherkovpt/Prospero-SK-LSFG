@@ -29,7 +29,29 @@
 
 ## What's new
 
-### 10 December 2026 · v0.1.8
+### 10 December 2026 · v0.1.8 to v0.1.9
+
+**v0.1.9**
+
+- **HUD from the real frame:** GTA VI draws its whole UI (minimap, compass, text, markers, subtitles)
+  into a 4K RGBA8 layer of its own before composing it. The texture search now finds that layer by its
+  descriptor, and five compute passes after LSFG turn its alpha into a 1-bit mask of 4×4 blocks (one
+  ballot per wave), keep the previous frame's mask, and copy the real frame's blocks over the generated
+  frame wherever either mask has UI, grown by one block. A flag per 128×32 tile lets the copy skip the
+  screen with no UI near. Minimap, text and subtitles no longer wobble or ghost in generated frames.
+  0.17 to 0.24 ms per real frame, measured on the console.
+- **Camera cuts:** 16-bin colour histograms of the two real frames (128×72 samples each) tell a cut
+  from motion: a pan keeps the colours, a cut replaces them. On a cut (distance above 0.55; normal play
+  stays under 0.2) the generated frame shows the previous real frame instead of a blend of two shots.
+- **Sharpness:** Off / Low / Medium / High. AMD FidelityFX RCAS, run in place on each real frame
+  before LSFG reads it, so real and generated frames come out equally sharp. 64×64 tiles go through
+  shared memory with a 2 MB copy of the tile edges instead of a 33 MB copy of the frame. About 0.44 ms.
+- **Colour:** Off / Subtle / Vivid / Cinema, vibrance and an S curve on the luma, in the same passes as
+  the sharpness. In HDR the curve stays below about 200 nits, so highlights are never pushed up.
+- **New menu look:** dark glass panel with a sunset rim, a bold sunset title, a state line (real and
+  shown FPS, HDR or SDR), every value in a coloured pill and the selected row in a glowing outline.
+
+**v0.1.8**
 
 - **Steady subtitles in conversations:** subtitles are drawn over the scene with no depth or motion
   vectors of their own. With a person close to the camera, the character fix's depth mask took them for
@@ -37,9 +59,7 @@
   centre window now ends at 80 % of the screen height (about 84 % with the 48 px margin it grows by), so
   the subtitles are left to LSFG while the head and hair keep the fix.
 
-### 9 December 2026 · v0.1.6 to v0.1.7
-
-**v0.1.7**
+### 9 December 2026 · v0.1.7
 
 - **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image, measured per
   pass with GPU timestamps on the console:
@@ -53,21 +73,6 @@
 - **Cleaner menu close:** the panel leaves the screen 120 ms before frame generation resumes, so it is
   never blended into the first generated frame.
 
-**v0.1.6**
-
-- **Character fix through explosions, fire and smoke:** these break the game's motion vectors (NaN, or
-  over 400 px) over half the screen for seconds. The fix used to switch off. Now each broken vector is
-  replaced, by the screen's mean good vector for the background and by zero for the player (the camera
-  follows the player). Only a texture that is almost entirely broken (a menu, a loading screen) turns
-  the fix off.
-- **Lighter:** the head fix's depth and vector tests run once per render pixel, in a record pass. The
-  4K pass does only the colour tests, through a hardware bilinear sampler. With the fix Off, its passes
-  leave the command lists.
-- **Smaller status bar:** our own shader replaces the pack's counter with a 48 px see-through pill.
-  Generated frames already contain the bar and get it drawn again, so every drawing step is idempotent:
-  a brightness cap instead of a blend, max for the text, opaque edges. The pill is never darker in
-  generated frames and never flickers.
-
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
 ## Features
@@ -75,8 +80,10 @@ Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/re
 | | |
 | --- | --- |
 | 🎞️ **Frame generation** | One LSFG frame between every two real frames, at a fixed 4K output. The game's render scale moves between 40 % and 50 % to hold the frame rate. |
+| 🖼️ **HUD from the real frame** | The game's own UI layer marks where the HUD is, and generated frames take those pixels from the real frame: minimap, text and subtitles stay steady. On a camera cut, the generated frame shows the real one instead of a blend. |
+| ✨ **Sharpness and colour** | AMD RCAS sharpening (Off / Low / Medium / High) and a colour look (Off / Subtle / Vivid / Cinema), applied to the real frames before LSFG, so every frame shown gets them. |
 | 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion, and looks for her in the middle of the screen. |
-| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches. Changes are saved at once. |
+| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches, pick the sharpness and colour. Changes are saved at once. |
 | ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
 | 📊 **Status bar** | A small see-through bar at the top centre: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
 | 🧩 **Game patches** | The built-in ones (weather fix, motion blur, graphics) and your own **PS Patch System XML** files, applied at launch. The PS Patch System itself is not needed. |
@@ -186,8 +193,11 @@ This writes `install/payload/prospero-sk-lsfg.elf`. The ELF contains no Lossless
   proprietary shaders, which each owner extracts from their own DLL.
 - [GTA VI FPS Unlocker](https://github.com/HSgod/ps5-fpsunlocker-gta6) provides reference patch
   locations for timing, graphics, 120 Hz, weather and close fixes.
-- [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) inspired the overlay menu and XML patch support;
-  the character fix is a port of its LSFG Guard (Arctco's #153).
+- [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg) inspired the overlay menu, its look and XML patch
+  support; the character fix is a port of its LSFG Guard (Arctco's #153). Its notes gave the signature of
+  GTA VI's UI layer descriptor and the minimap geometry used by the HUD mask and the sharpening.
+- [AMD FidelityFX FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) (MIT) provides RCAS, the
+  sharpening filter.
 
 Licensed under the [GNU GPL v3 or later](LICENSE), as the projects it derives from. Prospero-SK-LSFG is a
 fan project and is not affiliated with Sony, Rockstar Games or THS.

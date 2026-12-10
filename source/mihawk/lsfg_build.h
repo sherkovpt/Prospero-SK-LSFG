@@ -15,6 +15,9 @@
 #ifdef GK_SHARP
 #include "gk/gk_sharp.h"
 #endif
+#ifdef GK_POST
+#include "gk/gk_post.h"
+#endif
 static const struct lp_pipe LP50, LP65, LP75, LQ50, LH50;
 static struct lp_pipe LG50;
 static unsigned char *g_lsfg_pack;
@@ -136,7 +139,7 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   LG50.need_ext = h.need_ext;
   g_lsfg_pack = b;
 #ifdef GK_MENU
-  char theme[160], cf[200] = "", sh[160] = "";
+  char theme[160], cf[200] = "", sh[160] = "", po[200] = "";
   gk_theme_apply(&LG50, theme, sizeof theme);
 #ifdef GK_CHARFIX
   cf[0] = ';'; cf[1] = ' ';
@@ -146,8 +149,12 @@ static int lp_pack_load(const char *path, char *why, size_t whysz) {
   sh[0] = ';'; sh[1] = ' ';
   gk_sh_apply(&LG50, sh + 2, sizeof sh - 2);
 #endif
-  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s%s%s",
-           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme, cf, sh);
+#ifdef GK_POST
+  po[0] = ';'; po[1] = ' ';
+  gk_po_apply(&LG50, po + 2, sizeof po - 2);
+#endif
+  snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation; %s%s%s%s",
+           h.nkernels, h.npasses, (unsigned long long)(h.total >> 20), theme, cf, sh, po);
 #else
   snprintf(why, whysz, "loaded %u kernels, %u passes, %llu MiB GPU allocation",
            h.nkernels, h.npasses, (unsigned long long)(h.total >> 20));
@@ -194,7 +201,8 @@ static const struct lp_pipe *g_lp = &MG;
 static uint64_t lp_img_addr(int i) { return g_va + g_lp->off_images + g_lp->images[i].off; }
 static uint64_t g_gen2; static int g_dbl_tbl;   /* 4o buffer de tela (boot3 da Private); 1 = montando as tabelas da lista dupla */
 /* texturas do jogo achadas na memoria (-20 vetores de movimento, -21 profundidade): lidas como 32_UINT */
-#define NEXT 7   /* 0 vetores, 1 profundidade, 2..5 candidatas a cena sem HUD, 6 a outra candidata a profundidade */
+#define NEXT 8   /* 0 vetores, 1 profundidade, 2..5 candidatas a cena sem HUD, 6 a outra candidata a profundidade,
+                  * 7 the game's UI layer (-27, gk/gk_post.h: found by its descriptor's signature) */
 static uint64_t g_ext_addr[NEXT]; static uint32_t g_ext_w[NEXT], g_ext_h[NEXT], g_ext_sw[NEXT], g_ext_desc[NEXT][8], g_ext_fmt[NEXT], g_ext_n[NEXT];
 /* Only the screen save images follow the settled display format. LSFG's
  * intermediate flow and neural images must retain their authored format. */
@@ -324,7 +332,7 @@ static int lp_skip_idle(const struct lp_pass *p, int solo) {
 #ifdef GK_MENU
   if (solo || p->mode != 2) return 0;
 #ifdef GK_SHARP
-  if (!g_sharp && gk_sh_is_pass(p)) return 1;                             /* sharpening off */
+  if (!g_sharp && !g_colour && gk_sh_is_pass(p)) return 1;               /* sharpening and colour off */
 #endif
   if (!g_set.fps && g_gk_ko >= 0 && p->k == (uint32_t)g_gk_ko) return 1;   /* status bar off */
   if (g_gk_km >= 0) {

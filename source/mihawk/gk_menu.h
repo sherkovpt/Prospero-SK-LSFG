@@ -35,8 +35,9 @@ int sceKernelGetSocSensorTemperature(int, int *);
 /* ---- persistent menu settings ---- */
 static int g_gk_lock;                       /* FPS lock (gk-menu.txt fps_lock) */
 static const char *const GK_SHARP_NAME[4] = {"Off", "Low", "Medium", "High"};
+static const char *const GK_COLOUR_NAME[4] = {"Off", "Subtle", "Vivid", "Cinema"};
 static void gk_settings_load(FILE *log) {
-  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1; g_sharp = 0;
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1; g_sharp = 0; g_colour = 0;
   FILE *c = fopen(GK_MENU_CFG, "r");
   if (c) {
     char l[64]; int v;
@@ -46,16 +47,17 @@ static void gk_settings_load(FILE *log) {
       if (cfg_int(l, "fps_lock", &v)) g_gk_lock = v != 0;
       if (cfg_int(l, "char_fix", &v)) g_cf_on = v != 0;
       if (cfg_int(l, "sharpness", &v) && v >= 0 && v <= 3) g_sharp = v;
+      if (cfg_int(l, "colour", &v) && v >= 0 && v <= 3) g_colour = v;
     }
     fclose(c);
   }
-  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d sharpness=%d (L1+R1+Touchpad opens the menu)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp);
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d sharpness=%d colour=%d (L1+R1+Touchpad opens the menu)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour);
 }
 static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
-  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\nsharpness=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp);
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\nsharpness=%d\ncolour=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour);
   fflush(c); fsync(fileno(c));             /* on disk before a cold reboot */
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
@@ -161,7 +163,7 @@ static int gk_wrap(const char *s, int w, char out[][MH_UI_COLS + 1], int nl) {
 
 /* ---- pages ---- */
 enum { GP_MAIN, GP_PATCHES, GP_XML };
-enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_SHARP, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_SHARP, GM_COLOUR, GM_PATCHES, GM_CLOSE, GM_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
 #define GK_XML_ROWS 7                       /* rows 3..9; 10: state, 11-12: the note */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
@@ -185,11 +187,19 @@ static void gk_pace_push(pid_t pid) {
 
 /* ---- value colours (gk/menu_gk.comp): per row, the column where the value starts and its colour ---- */
 enum { GV_NONE, GV_ON, GV_OFF, GV_NUM, GV_INFO };
+/* the value ends 3 columns from the right edge, the same with the row selected or not; GK_UI_VCLR holds its colour in
+ * the low 4 bits and its length in the high 4 (the shader draws a pill around it, and the arrows on the selected row) */
 static void gk_item(int row, int sel, const char *label, const char *value, int colour) {
-  ui_item(row, sel, label, value);
-  int vv = (int)strlen(value), lab = 3 + (int)strlen(label), col = MH_UI_COLS - 3 - vv - (sel ? 4 : 2);
-  if (lab > col) col = lab;                 /* ui_item puts a long label first */
-  g_ui[GK_UI_VCOL + row] = (uint8_t)col; g_ui[GK_UI_VCLR + row] = (uint8_t)colour;
+  char l[2 * MH_UI_COLS + 8];
+  const int vv = (int)strlen(value);
+  int col = MH_UI_COLS - 3 - vv;
+  int n = snprintf(l, sizeof l, "   %s", label);
+  if (n > (int)sizeof l - 1) n = (int)sizeof l - 1;
+  if (n + 2 > col) col = n + 2;               /* a long label first */
+  while (n < col) l[n++] = ' ';
+  snprintf(l + n, sizeof l - n, "%s", value);
+  ui_line(row, sel ? 2 : 0, l);
+  g_ui[GK_UI_VCOL + row] = (uint8_t)col; g_ui[GK_UI_VCLR + row] = (uint8_t)(colour | (vv < 15 ? vv : 15) << 4);
 }
 static void gk_onoff_item(int row, int sel, const char *label, int v) { gk_item(row, sel, label, v ? "On" : "Off", v ? GV_ON : GV_OFF); }
 static const char *gk_rate_name(int fps) { return fps == 30 ? "30 / 60" : fps == 50 ? "50 / 100" : "40 / 80"; }
@@ -343,19 +353,30 @@ static void gk_hdr_push(pid_t pid, int hdr) {
 }
 /* UI buffer byte 5: the sharpening level (gk/sharpen.comp: 0 off, 1 low, 2 medium, 3 high), read by its passes every frame */
 #define GK_UI_SHARP 5
+/* UI buffer byte 6: the colour look (gk/sharpen.comp, same passes: 0 off, 1 subtle, 2 vivid, 3 cinema) */
+#define GK_UI_COLOUR 6
 static void gk_sharp_push(pid_t pid) {
-  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp;
-  kernel_proc_copyin(pid, &g_ui[GK_UI_SHARP], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_SHARP, 1);
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour;
+  kernel_proc_copyin(pid, &g_ui[GK_UI_SHARP], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_SHARP, 2);
+}
+/* the header (gk/menu_gk.comp): row 0 the name (style 5), row 1 the page (style 8), row 2 the state (style 7) */
+static void gk_header(const char *page) {
+  char v[96];
+  ui_line(0, 5, "  PROSPERO-SK-LSFG");
+  ui_line(1, 8, page);
+  const int sfps = gk_session_fps();
+  if (g_set.fg) snprintf(v, sizeof v, "  %d REAL  \xc2\xb7  %d SHOWN  \xc2\xb7  %s", sfps, 2 * sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
+  else snprintf(v, sizeof v, "  %d REAL  \xc2\xb7  FRAME GEN OFF  \xc2\xb7  %s", sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
+  ui_line(2, 7, v);
 }
 static void gk_ui_build(void) {
   memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   g_ui[GK_UI_HDR] = (uint8_t)g_gk_hdr;
-  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp;
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour;
   char v[96], d[96];
   if (g_page == GP_MAIN) {
-    ui_line(0, 5, "  PROSPERO-SK-LSFG  ·  GTA VI");
-    ui_line(1, 3, "  2x LSFG  ·  " LPZ_VERSION);
+    gk_header("  GTA VI  ·  2X LSFG  ·  " LPZ_VERSION);
     const int sfps = gk_session_fps();
     gk_onoff_item(3, g_sel == GM_FG, "Frame generation", g_set.fg);
     gk_item(4, g_sel == GM_RATE, "Frame rate (real / shown)", gk_rate_name(g_pcfg.target_fps), GV_NUM);
@@ -374,12 +395,21 @@ static void gk_ui_build(void) {
 #else
     gk_item(8, g_sel == GM_SHARP, "Sharpness", "N/A", GV_INFO);
 #endif
-    ui_action(9, g_sel == GM_PATCHES, "Game patches  >");
-    ui_action(10, g_sel == GM_CLOSE, "Save and close");
+#ifdef GK_SHARP
+    if (g_sh_avail) gk_item(9, g_sel == GM_COLOUR, "Colour", GK_COLOUR_NAME[g_colour], g_colour ? GV_NUM : GV_OFF);
+    else gk_item(9, g_sel == GM_COLOUR, "Colour", "N/A", GV_INFO);
+#else
+    gk_item(9, g_sel == GM_COLOUR, "Colour", "N/A", GV_INFO);
+#endif
+    ui_action(10, g_sel == GM_PATCHES, "Game patches  >");
+    ui_action(11, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
     switch (g_sel) {
       case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
-      case GM_RATE: snprintf(d, sizeof d, "     Game target. Applies at the next launch."); break;
+      case GM_RATE:
+        if (g_pcfg.target_fps != g_pcfg_boot.target_fps) snprintf(d, sizeof d, "     Next launch. This session: %s FPS.", gk_rate_name(sfps));
+        else snprintf(d, sizeof d, "     Game target. Applies at the next launch.");
+        break;
       case GM_LOCK:
         if (!gk_lock_allowed(sfps)) snprintf(d, sizeof d, "     No lock at 40: the game runs at 40+.");
         else if (g_gk_lock) snprintf(d, sizeof d, "     Holds the game at %d FPS (%d shown).", sfps, 2 * sfps);
@@ -388,17 +418,14 @@ static void gk_ui_build(void) {
       case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
       case GM_CF: snprintf(d, sizeof d, "     Player from the real frame (no cuts)."); break;
       case GM_SHARP: snprintf(d, sizeof d, "     AMD RCAS on real and generated frames."); break;
+      case GM_COLOUR: snprintf(d, sizeof d, "     %s", g_colour == 1 ? "A touch more colour and depth." : g_colour == 2 ? "Richer colour, more contrast." :
+                                                   g_colour == 3 ? "Deep contrast, softer colour." : "Vibrance and contrast, all frames."); break;
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
-    ui_line(11, 6, d);
-    if (g_pcfg.target_fps != g_pcfg_boot.target_fps) {
-      snprintf(d, sizeof d, "  This session: %s FPS", gk_rate_name(sfps));
-      ui_line(12, 3, d);
-    }
+    ui_line(12, 6, d);
   } else if (g_page == GP_PATCHES) {
-    ui_line(0, 5, "  PROSPERO-SK-LSFG  >  GAME PATCHES");
-    ui_line(1, 3, "  Applied at the next game launch");
+    gk_header("  GAME PATCHES  ·  NEXT LAUNCH");
     gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
     gk_onoff_item(4, g_sel == GQ_WEATHER, "Weather variation fix", g_pcfg.weather_fix);
     gk_onoff_item(5, g_sel == GQ_PERF, "Performance graphics", g_pcfg.perf_graphics);
@@ -416,9 +443,8 @@ static void gk_ui_build(void) {
     };
     ui_line(11, 6, HELP[g_sel]);
   } else {
-    snprintf(v, sizeof v, "  PROSPERO-SK-LSFG  >  XML PATCHES  (%d)", g_nxml);
-    ui_line(0, 5, v);
-    ui_line(1, 3, g_pcfg.xml ? "  Cross: switch  ·  next launch" : "  XML patches are set to Ignore");
+    snprintf(v, sizeof v, "  XML PATCHES (%d)  ·  %s", g_nxml, g_pcfg.xml ? "NEXT LAUNCH" : "SET TO IGNORE");
+    gk_header(v);
     if (!g_nxml) {
       ui_line(3, 0, "   No XML patches found at this launch.");
       ui_line(5, 6, "     Copy .xml files to /data/lpz/patches/");
@@ -474,8 +500,8 @@ static void gk_menu_close(FILE *log) {
   g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
   gk_settings_save();
   if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
-  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d sharpness=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d sharpness=%d colour=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
                    g_pcfg.perf_graphics, g_pcfg.xml);
   if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
@@ -542,10 +568,22 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
         case GM_SHARP: {
 #ifdef GK_SHARP
           if (!g_sh_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
-          const int was = g_sharp;
+          const int was = g_sharp || g_colour;
           g_sharp = (g_sharp + 4 + d) % 4; gk_sharp_push(pid);
-          if (!was != !g_sharp) g_sharp_dirty = 1;     /* off <-> on: the frame generation lists change */
+          if (!was != !(g_sharp || g_colour)) g_sharp_dirty = 1;   /* off <-> on: the frame generation lists change */
           if (log) fprintf(log, "gk menu: sharpness %s\n", GK_SHARP_NAME[g_sharp]);
+#else
+          snprintf(g_msg, sizeof g_msg, "  Not in this build");
+#endif
+          break;
+        }
+        case GM_COLOUR: {
+#ifdef GK_SHARP
+          if (!g_sh_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
+          const int was = g_sharp || g_colour;
+          g_colour = (g_colour + 4 + d) % 4; gk_sharp_push(pid);
+          if (!was != !(g_sharp || g_colour)) g_sharp_dirty = 1;
+          if (log) fprintf(log, "gk menu: colour %s\n", GK_COLOUR_NAME[g_colour]);
 #else
           snprintf(g_msg, sizeof g_msg, "  Not in this build");
 #endif

@@ -1,0 +1,170 @@
+#version 450
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_EXT_samplerless_texture_functions : require
+// After LSFG (and the character fix) wrote the generated frame G, between the real frames A (-1) and B (-2):
+//
+// UI mask: the HUD from the real frame. GTA VI draws its whole UI (minimap, compass, text, markers, subtitles, menus)
+// into a 3840x2160 RGBA8 premultiplied layer of its own before it composes it over the picture; when our list runs that
+// layer still holds B's UI. LSFG knows nothing of it and interpolates the HUD with the world: text and the minimap
+// wobble and leave ghosts. Every 4x4 block where B's layer or A's layer (kept from the last frame) has UI, grown by one
+// block, takes B's pixels instead, so the HUD in G is B's own. 1 bit a 4x4 block (960 x 540), 32 blocks of a row a word,
+// built with a ballot; and 1 word per 128x32 tile (30 x 68) saying whether it has any, so that the copy pass leaves at
+// once wherever there is no UI near (most of the screen).
+//
+// Scene cuts: across a camera cut (cutscenes) LSFG blends two unrelated pictures into G. A 16-bin histogram per colour
+// channel of A and of B (128 x 72 samples each) tells a cut from motion: a pan or a turn moves the picture but keeps its
+// colours, a cut replaces them. On a cut G becomes A (shown twice; the cut still lands on B, on time).
+//
+//   PASS 0 bits     B's UI layer -> 1 bit a 4x4 block and a word a tile (the last frame's move to OLD first); coverage
+//   PASS 1 hist     the histograms of A and B
+//   PASS 2 decide   one group: UI mask on this frame (coverage below 35 %: no full-screen layer taken for UI), cut or not;
+//                   the counters cleared for the next frame
+//   PASS 3 apply    G's 4x4 blocks under the grown masks <- B (debug: tinted); groups with no UI near leave at once
+//   PASS 4 cut      on a cut, G <- A (a fixed number of groups walk the frame: next to nothing without a cut)
+// UIB (gk_post.h): words 0..63 control, 64..159 the histograms, 256.. NEW block mask (30 x 540 words), OLD block mask,
+// NEW tile flags (30 x 68), OLD tile flags.
+//   0 coverage (bits in B's mask)   1 flags out: bit 0 mask used, bit 1 cut   2 metric (float bits)
+//   3 from the injector: bit 0 UI mask on, bit 1 cuts on, bit 2 debug tint   4 cuts so far   5 frames with the mask used
+//   6 frames   7 highest metric (float bits, the injector clears it)   8..17 metric buckets of 0.1 (counts)
+//   18 the last frame's coverage
+#ifndef PASS
+#define PASS 0
+#endif
+// coherent: written and read by different passes with only a light barrier between them (no L0 or scalar cache
+// invalidation): every load goes past those caches to the L2
+layout(std430, binding = 0) coherent buffer UIB { uint u[]; } ub;
+const int W = 3840, H = 2160, BW = W / 4, BH = H / 4, WPR = BW / 32;   // 960 x 540 blocks, 30 mask words a row
+const int TX = BW / 32, TY = (BH + 7) / 8;                             // tiles of 32x8 blocks: 30 x 68
+const uint NEWM = 256u, OLDM = NEWM + uint(WPR * BH), NEWT = OLDM + uint(WPR * BH), OLDT = NEWT + uint(TX * TY);
+const uint HIST = 64u, NB = 16u;
+const uint SX = 128u, SY = 72u;                 // histogram samples
+const float CUT = 0.55;                         // histogram distance (0 same colours .. 1 none in common) that is a cut
+
+#if PASS == 0 // ---------------- B's UI layer -> bits ----------------
+layout(binding = 1) uniform texture2D uil;     // the game's UI layer through its own descriptor (-27)
+layout(local_size_x = 32, local_size_y = 8) in;   // one thread a 4x4 block, one wave 32 blocks of a row = one word
+shared uint any;
+void main() {
+	if ((ub.u[3] & 1u) == 0u) return;            // the same for every thread
+	if (gl_LocalInvocationID.x == 0u && gl_LocalInvocationID.y == 0u) any = 0u;
+	barrier();
+	ivec2 bk = ivec2(gl_GlobalInvocationID.xy);
+	// the 16 loads independent of each other (no short circuit): issued together, waited for once
+	ivec2 o = ivec2(bk.x, min(bk.y, BH - 1)) * 4;
+	float a = 0.0;
+	for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) a = max(a, texelFetch(uil, o + ivec2(i, j), 0).a);
+	bool ui = bk.y < BH && a * 255.0 > 2.5;
+	uint w = subgroupBallot(ui).x;
+	if (subgroupElect() && bk.y < BH) {
+		uint i = uint(bk.y * WPR + (bk.x >> 5));
+		ub.u[OLDM + i] = ub.u[NEWM + i];         // the last frame's (A's) mask, before this word is replaced
+		ub.u[NEWM + i] = w;
+		if (w != 0u) { atomicAdd(ub.u[0], uint(bitCount(w)) * 16u); atomicOr(any, 1u); }
+	}
+	barrier();
+	if (gl_LocalInvocationID.x == 0u && gl_LocalInvocationID.y == 0u) {
+		uint t = gl_WorkGroupID.y * uint(TX) + gl_WorkGroupID.x;
+		ub.u[OLDT + t] = ub.u[NEWT + t];
+		ub.u[NEWT + t] = any;
+	}
+}
+
+#elif PASS == 1 // ---------------- histograms ----------------
+layout(binding = 1) uniform texture2D fa;      // A
+layout(binding = 2) uniform texture2D fb;      // B
+layout(local_size_x = 8, local_size_y = 8) in;
+shared uint sh[2u * 3u * NB];
+void main() {
+	uint t = gl_LocalInvocationID.y * 8u + gl_LocalInvocationID.x;
+	for (uint k = t; k < 96u; k += 64u) sh[k] = 0u;
+	barrier();
+	bool on = (ub.u[3] & 2u) != 0u;
+	uvec2 g = gl_GlobalInvocationID.xy;
+	if (on && g.x < SX && g.y < SY) {
+		ivec2 p = ivec2((vec2(g) + 0.5) * vec2(float(W) / float(SX), float(H) / float(SY)));
+		uvec3 ba = uvec3(clamp(texelFetch(fa, p, 0).rgb, 0.0, 1.0) * (float(NB) - 0.001));
+		uvec3 bb = uvec3(clamp(texelFetch(fb, p, 0).rgb, 0.0, 1.0) * (float(NB) - 0.001));
+		for (uint c = 0u; c < 3u; c++) { atomicAdd(sh[c * NB + ba[c]], 1u); atomicAdd(sh[48u + c * NB + bb[c]], 1u); }
+	}
+	barrier();
+	if (on) for (uint k = t; k < 96u; k += 64u) if (sh[k] != 0u) atomicAdd(ub.u[HIST + k], sh[k]);
+}
+
+#elif PASS == 2 // ---------------- decide (one group) ----------------
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+	if (gl_GlobalInvocationID.x != 0u || gl_GlobalInvocationID.y != 0u) return;
+	uint en = ub.u[3], flags = 0u;
+	if ((en & 1u) != 0u && ub.u[0] * 100u < uint(W * H) * 35u) { flags |= 1u; ub.u[5]++; }
+	float m = 0.0;
+	if ((en & 2u) != 0u) {
+		uint na = 0u, nb = 0u, d = 0u;
+		for (uint c = 0u; c < 3u; c++)
+			for (uint b = 0u; b < NB; b++) {
+				uint x = ub.u[HIST + c * NB + b], y = ub.u[HIST + 48u + c * NB + b];
+				na += x; nb += y; d += x > y ? x - y : y - x;
+			}
+		if (na == SX * SY * 3u && nb == na) {   // both complete
+			m = float(d) / float(2u * na);       // the three channels' L1 distances, averaged, 0..1
+			if (m > CUT) { flags |= 2u; ub.u[4]++; }
+			ub.u[8u + min(uint(m * 10.0), 9u)]++;
+			if (m > uintBitsToFloat(ub.u[7])) ub.u[7] = floatBitsToUint(m);
+		}
+	}
+	ub.u[1] = flags; ub.u[2] = floatBitsToUint(m); ub.u[6]++;
+	ub.u[18] = ub.u[0];                           // the last frame's coverage, for the log
+	ub.u[0] = 0u;                                 // cleared for the next frame
+	for (uint k = 0u; k < 96u; k++) ub.u[HIST + k] = 0u;
+}
+
+#elif PASS == 3 // ---------------- G <- B under the masks ----------------
+layout(binding = 1, rgba8) uniform readonly image2D fb;    // B
+layout(binding = 2, rgba8) uniform image2D gen;            // G
+layout(local_size_x = 8, local_size_y = 8) in;            // one thread a 4x4 block; a group 8x8 blocks, inside one tile
+// a block's bits in both masks: no branch (the block clamped, the result dropped outside), so the loads go out together
+uint bits2(int x, int y) {
+	int cx = clamp(x, 0, BW - 1), cy = clamp(y, 0, BH - 1);
+	uint i = uint(cy * WPR + (cx >> 5));
+	uint v = ((ub.u[NEWM + i] | ub.u[OLDM + i]) >> uint(cx & 31)) & 1u;
+	return (x == cx && y == cy) ? v : 0u;
+}
+void main() {
+	if ((ub.u[1] & 1u) == 0u) return;
+	ivec2 tl = ivec2(gl_WorkGroupID.xy) * 8 / ivec2(32, 8);   // this group's tile
+	uint near = 0u;                                        // UI in it or around it (the mask grows by one block)
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+		ivec2 t = clamp(tl + ivec2(dx, dy), ivec2(0), ivec2(TX - 1, TY - 1));   // at the border a tile counts twice: harmless
+		near |= ub.u[NEWT + uint(t.y * TX + t.x)] | ub.u[OLDT + uint(t.y * TX + t.x)];
+	}
+	if (near == 0u) return;                                // the same for the whole group
+	ivec2 bk = ivec2(gl_GlobalInvocationID.xy);
+	if (bk.y >= BH) return;
+	uint m = 0u;
+	for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) m |= bits2(bk.x + dx, bk.y + dy);
+	if (m == 0u) return;
+	bool dbg = (ub.u[3] & 4u) != 0u;
+	for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+		ivec2 p = bk * 4 + ivec2(i, j);
+		vec4 c = imageLoad(fb, p);
+		if (dbg) c.rgb = mix(c.rgb, vec3(0.0, 1.0, 1.0), 0.35);   // debug: cyan
+		imageStore(gen, p, c);
+	}
+}
+
+#else // PASS == 4 ---------------- on a cut, G <- A ----------------
+layout(binding = 1, rgba8) uniform readonly image2D fa;    // A
+layout(binding = 2, rgba8) uniform image2D gen;            // G
+layout(local_size_x = 8, local_size_y = 8) in;
+const uint NG = 1024u;                           // gk_post.h GK_PO_NG_CUT
+void main() {
+	if ((ub.u[1] & 2u) == 0u) return;
+	uvec2 g = gl_GlobalInvocationID.xy;          // NG groups of 8x8 in one row: invocation t of NG * 64
+	uint t = g.y * (NG * 8u) + g.x;
+	for (uint i = t; i < uint(W * H); i += NG * 64u) {
+		ivec2 p = ivec2(int(i % uint(W)), int(i / uint(W)));
+		vec4 c = imageLoad(fa, p);
+		if ((ub.u[3] & 4u) != 0u) c.rgb = mix(c.rgb, vec3(1.0, 0.0, 1.0), 0.35);   // debug: magenta
+		imageStore(gen, p, c);
+	}
+}
+#endif

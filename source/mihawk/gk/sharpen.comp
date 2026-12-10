@@ -17,6 +17,10 @@
 // between the darkest and brightest of the pixel and its four neighbours: stronger than AMD's own range, still with no
 // halo past the contrast that is already there. Works on what the frame holds: 8-bit sRGB in SDR, 10-bit PQ in HDR (both
 // 0..1, close to perceptual, as RCAS expects). The compass bar and the minimap keep their pixels.
+// Colour (UI buffer byte 6, gk_menu.h GK_UI_COLOUR) rides on the same passes, on the same pixels after RCAS: 1 subtle,
+// 2 vivid, 3 cinema. Vibrance lifts the less saturated colours most (skin and the sky's already vivid colours move
+// little); the contrast is an S curve on the luma, the colour scaled with it (hue kept). In HDR the curve stays below
+// PQ 0.58 (about 200 nits) so highlights are never pushed up. Colour alone needs no tiles: each pixel by itself.
 // Bindings: 0 the real frame (-2, storage image in the display format), 1 the UI buffer (-11), 2 EDGE.
 layout(local_size_x = 16, local_size_y = 16) in;
 layout(binding = 0, rgba8) uniform image2D img;
@@ -26,6 +30,8 @@ layout(std430, binding = 2) buffer EDGE { uint e[]; } edge;
 const int W = 3840, H = 2160, T = 64, NTX = W / T, NTY = (H + T - 1) / T;   // 60 x 34 tiles (the last row 48 rows used)
 const uint TOP = 0u, BOT = 64u, LFT = 128u, RGT = 192u;                     // a tile's 256 words in EDGE
 uint level() { return (ui.w[1] >> 8) & 0xffu; }                             // byte 5
+uint look() { return (ui.w[1] >> 16) & 0xffu; }                             // byte 6
+bool hdr() { return (ui.w[1] & 0xffu) == 1u; }                              // byte 4
 uint tile_base(ivec2 t) { return uint(t.y * NTX + t.x) * 256u; }
 // 10 bits a channel: exact for 10-bit HDR; an 8-bit value comes back within 1/8 of a step
 uint pack(vec3 c) { uvec3 u = uvec3(clamp(c, 0.0, 1.0) * 1023.0 + 0.5); return u.r | (u.g << 10) | (u.b << 20); }
@@ -46,7 +52,20 @@ void main() {
 	}
 }
 
-#else // PASS == 1 ---------------- RCAS ----------------
+#else // PASS == 1 ---------------- RCAS and colour ----------------
+// the colour look: vibrance (negative: a uniform desaturation) and an S curve of the luma
+vec3 grade(vec3 c, uint cl, bool hd) {
+	const float VIB[4] = float[4](0.0, 0.18, 0.40, -0.12), CON[4] = float[4](0.0, 0.10, 0.18, 0.30);
+	float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+	float v = VIB[cl];
+	c = l + (c - l) * (1.0 + (v > 0.0 ? v * (1.0 - sat) : v));
+	float top = hd ? 0.58 : 1.0, t = clamp(l / top, 0.0, 1.0);
+	float l2 = l < top ? mix(t, t * t * (3.0 - 2.0 * t), CON[cl] * (hd ? 0.6 : 1.0)) * top : l;
+	c *= l2 / max(l, 1.0 / 4096.0);
+	if (cl == 3u && !hd) c += (l2 - 0.5) * vec3(0.035, 0.0, -0.035);   // cinema: warm highlights, cool shadows
+	return clamp(c, 0.0, 1.0);
+}
 const int LW = T + 2;                           // the tile and its ring: LDS (x + 1, y + 1)
 shared uint L[LW * LW];
 int li(int x, int y) { return (y + 1) * LW + (x + 1); }
@@ -77,8 +96,21 @@ bool hud(ivec2 p) {
 	return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 30.5;
 }
 void main() {
-	uint lv = level();
-	if (lv == 0u) return;                       // the same for the whole group: no thread waits at the barrier alone
+	uint lv = level(), cl = min(look(), 3u);
+	bool hd = hdr();
+	if (lv == 0u && cl == 0u) return;
+	if (lv == 0u) {                             // colour alone: no neighbours, no tiles; the same for the whole dispatch
+		ivec2 o = (ivec2(gl_GlobalInvocationID.xy) >> 4) * T + (ivec2(gl_GlobalInvocationID.xy) & 15) * 4;
+		if (o.x >= W) return;
+		for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+			ivec2 p = o + ivec2(i, j);
+			if (p.y >= H || hud(p)) continue;
+			vec4 c = imageLoad(img, p);
+			vec3 g = grade(c.rgb, cl, hd), df = abs(g - c.rgb);
+			if (max(df.r, max(df.g, df.b)) >= 1.0 / 2048.0) imageStore(img, p, vec4(g, c.a));
+		}
+		return;
+	}
 	const float K[4] = float[4](0.0, 1.0, 1.6, 2.2);
 	float k = K[min(lv, 3u)];
 	ivec2 g = ivec2(gl_GlobalInvocationID.xy), tl = g >> 4, th = g & 15;
@@ -122,6 +154,7 @@ void main() {
 			int x = a.x + i, ty = a.y + j;
 			vec3 e = unpack(L[li(x, ty)]);
 			vec3 s = sharpen(unpack(L[li(x, ty - 1)]), unpack(L[li(x - 1, ty)]), e, unpack(L[li(x + 1, ty)]), unpack(L[li(x, ty + 1)]), k);
+			if (cl != 0u) s = grade(s, cl, hd);
 			vec3 df = abs(s - e);
 			if (max(df.r, max(df.g, df.b)) < 1.0 / 2048.0) continue;   // flat: the pixel would not change
 			imageStore(img, p, vec4(s, al[j * 4 + i]));
