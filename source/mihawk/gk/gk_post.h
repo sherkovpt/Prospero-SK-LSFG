@@ -102,6 +102,9 @@ static int gk_po_apply(struct lp_pipe *lp, char *note, size_t cap) {
   uint32_t q = 0;
   for (uint32_t i = 0; i < lp->npasses; i++) {
     passes[q++] = lp->passes[i];
+#ifdef GK_SHARP
+    if (gk_sh_is_pass(&lp->passes[i]) && lp->passes[i].nbind == 4) passes[q - 1].ref[3] = U;   /* it reads the masks */
+#endif
     if ((int)i != at) continue;
     gk_po_pass(&passes[q++], k0 + 0, 960 / 32, 68, "BT", r_bits);           /* a thread a 4x4 block, a group a tile */
     gk_po_pass(&passes[q++], k0 + 1, 128 / 8, 72 / 8, "BTT", r_hist);       /* 128 x 72 samples */

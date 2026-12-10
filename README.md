@@ -29,7 +29,17 @@
 
 ## What's new
 
-### 10 December 2026 · v0.1.8 to v0.1.9
+### 10 December 2026 · v0.1.8 to v0.1.10
+
+**v0.1.10**
+
+- **HUD left out of the sharpness and colour:** the sharpening and colour pass reads the UI mask that the
+  HUD passes built for the last frame (its 4×4 blocks, grown by one) and leaves those blocks untouched.
+  Text, the minimap and markers keep their own colours and get no sharpening halo. The fixed compass
+  and minimap boxes remain the fallback when the mask is off.
+- **Picture page in the menu:** Sharpness, Colour, HUD from the real frame (On/Off) and Camera cuts
+  (On/Off), all applied at once. The two switches write a control word the passes read every frame, so
+  no command list is rebuilt.
 
 **v0.1.9**
 
@@ -59,20 +69,6 @@
   centre window now ends at 80 % of the screen height (about 84 % with the 48 px margin it grows by), so
   the subtitles are left to LSFG while the head and hair keep the fix.
 
-### 9 December 2026 · v0.1.7
-
-- **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image, measured per
-  pass with GPU timestamps on the console:
-  - LSFG's motion passes: the barrier between two passes now only invalidates the caches; the full L2
-    write-back runs once at the start and once at the end of each frame's work. 1.09 ms → 0.81 ms.
-  - Character fix: the player is looked for inside a centre window. The record, fix and depth-save
-    passes run a fixed number of thread groups over just the box around the grown mask, so with nobody
-    near the centre they finish at once. About 0.75 ms → 0.5 ms.
-  - The menu's passes are left out of the frame generation command lists (the menu pauses frame
-    generation anyway). So are the status bar's when it is Off.
-- **Cleaner menu close:** the panel leaves the screen 120 ms before frame generation resumes, so it is
-  never blended into the first generated frame.
-
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
 ## Features
@@ -83,7 +79,7 @@ Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/re
 | 🖼️ **HUD from the real frame** | The game's own UI layer marks where the HUD is, and generated frames take those pixels from the real frame: minimap, text and subtitles stay steady. On a camera cut, the generated frame shows the real one instead of a blend. |
 | ✨ **Sharpness and colour** | AMD RCAS sharpening (Off / Low / Medium / High) and a colour look (Off / Subtle / Vivid / Cinema), applied to the real frames before LSFG, so every frame shown gets them. |
 | 🧍 **Character fix** | In every generated frame the player is taken from the real frame, so her head and hair do not cut or flicker when the camera turns fast. It uses the game's own depth and motion, and looks for her in the middle of the screen. |
-| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches, pick the sharpness and colour. Changes are saved at once. |
+| 🎮 **In-game menu** | Hold **L1 + R1 + Touchpad**. Turn frame generation on and off, pick the frame rate, set the FPS lock, show the status bar, switch the character fix and the game patches; the Picture page has the sharpness, colour, HUD and camera cut settings. Changes are saved at once. |
 | ⏱️ **Frame rate** | **30 / 60**, **40 / 80** or **50 / 100** (real / shown). The FPS lock holds 30 or 50 exactly; 40 / 80 runs uncapped (40+). |
 | 📊 **Status bar** | A small see-through bar at the top centre: game and LSFG FPS, target, render scale, CPU temperature and SoC (GPU) temperature. |
 | 🧩 **Game patches** | The built-in ones (weather fix, motion blur, graphics) and your own **PS Patch System XML** files, applied at launch. The PS Patch System itself is not needed. |

@@ -134,6 +134,16 @@ static int g_bar_dirty;                          /* status bar switched in the m
 /* sharpening (gk/gk_sharp.h): 0 off, 1 low, 2 medium, 3 high (UI buffer byte 5); dirty: switched between off and on in
  * the menu, the frame generation lists are rebuilt with / without its passes */
 static int g_sharp, g_colour, g_sharp_dirty, g_sh_avail;   /* avail: the passes are in the pack (gk_sh_apply); colour shares them */
+/* UI mask and camera cuts (gk/gk_post.h): the menu's switches; avail: bit 0 / 1 when their passes are in (and no switch file
+ * turned them off) */
+static int g_hud_on = 1, g_cuts_on = 1, g_po_avail;
+#ifdef GK_POST
+static void gk_po_live(pid_t pid);
+static int gk_hud_live(void);
+#else
+static void gk_po_live(pid_t pid) { (void)pid; }
+static int gk_hud_live(void) { return 0; }
+#endif
 static void gk_cf_push(pid_t pid);
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
@@ -601,13 +611,23 @@ static void gk_cf_push(pid_t pid) { (void)pid; }
 #ifdef GK_POST
 /* UI mask and scene cuts (gk/gk_post.h): UIB's control words and histograms cleared, the switches in word 3 */
 static int g_po_ready;   /* UIB initialised in this pipe */
+/* word 3: the switch files' passes, as the menu has them, and the debug tint */
+static uint32_t gk_po_word(void) { return g_po_en & ((g_hud_on ? 1u : 0u) | (g_cuts_on ? 2u : 0u) | 4u); }
+static int gk_hud_live(void) { return g_po_ready && g_lp == &LG50 && (gk_po_word() & 1u); }
 static void gk_po_push(pid_t pid, FILE *f) {
   g_po_ready = 0;
   if (g_lp != &LG50 || g_po_img < 0 || !g_va) return;
   static uint32_t w[256];
-  memset(w, 0, sizeof w); w[3] = g_po_en;
+  memset(w, 0, sizeof w); w[3] = gk_po_word();
   g_po_ready = kernel_proc_copyin(pid, w, lp_img_addr(g_po_img), sizeof w) == 0;
-  fprintf(f, "UI mask and scene cuts: control words set (switches %#x) ok=%d, UI layer %#lx\n", g_po_en, g_po_ready, g_ext_addr[7]);
+  fprintf(f, "UI mask and scene cuts: control words set (switches %#x) ok=%d, UI layer %#lx\n", w[3], g_po_ready, g_ext_addr[7]);
+  gk_sharp_push(pid);   /* byte 7: the sharpening and colour leave the HUD alone */
+}
+/* the menu switched the HUD mask or the cuts: UIB word 3, read by the passes every frame */
+static void gk_po_live(pid_t pid) {
+  if (!g_po_ready || g_lp != &LG50) return;
+  uint32_t v = gk_po_word();
+  kernel_proc_copyin(pid, &v, lp_img_addr(g_po_img) + 3 * 4, 4);
 }
 /* once every 10 s in the log: what the passes did since the last line */
 static void gk_po_log(pid_t pid, FILE *f, int t) {
@@ -1170,6 +1190,9 @@ int main(void) {
   g_has_lsfg = 1; g_cf_avail = LG50.cf;
 #ifdef GK_SHARP
   g_sh_avail = g_sh_k0 >= 0;
+#ifdef GK_POST
+  g_po_avail = g_po_k0 >= 0 ? (int)(g_po_en & 3u) : 0;
+#endif
 #endif
   fprintf(f, "LSFG private pack: %s; no Guard\n", pack_status);
 #endif

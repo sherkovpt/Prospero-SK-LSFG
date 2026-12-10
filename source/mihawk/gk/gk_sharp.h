@@ -29,9 +29,10 @@ static int gk_sh_is_pass(const struct lp_pass *p) { return g_sh_k0 >= 0 && p->k 
 
 static void gk_sh_pass(struct lp_pass *p, int k, uint8_t mode, int16_t edge) {
   memset(p, 0, sizeof *p);
-  p->k = (uint8_t)k; p->mode = mode; p->nbind = 3; p->gx = GK_SH_TX; p->gy = GK_SH_TY;
-  memcpy(p->type, "IBB", 3);
-  p->ref[0] = -2; p->ref[1] = -11; p->ref[2] = edge;   /* the real frame, the UI buffer, EDGE */
+  p->k = (uint8_t)k; p->mode = mode; p->nbind = 4; p->gx = GK_SH_TX; p->gy = GK_SH_TY;
+  memcpy(p->type, "IBBB", 4);
+  /* the real frame, the UI buffer, EDGE, and EDGE again in the place of the UI mask's UIB (gk_po_apply sets it) */
+  p->ref[0] = -2; p->ref[1] = -11; p->ref[2] = edge; p->ref[3] = edge;
 }
 
 /* returns 1 when the passes are in; note says what happened */

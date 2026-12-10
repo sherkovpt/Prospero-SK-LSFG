@@ -37,7 +37,7 @@ static int g_gk_lock;                       /* FPS lock (gk-menu.txt fps_lock) *
 static const char *const GK_SHARP_NAME[4] = {"Off", "Low", "Medium", "High"};
 static const char *const GK_COLOUR_NAME[4] = {"Off", "Subtle", "Vivid", "Cinema"};
 static void gk_settings_load(FILE *log) {
-  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1; g_sharp = 0; g_colour = 0;
+  g_set.fg = 1; g_set.fps = 0; g_set.c_menu = GK_C_MENU; g_set.c_fg = GK_C_FG; g_gk_lock = 0; g_cf_on = 1; g_sharp = 0; g_colour = 0; g_hud_on = 1; g_cuts_on = 1;
   FILE *c = fopen(GK_MENU_CFG, "r");
   if (c) {
     char l[64]; int v;
@@ -48,16 +48,18 @@ static void gk_settings_load(FILE *log) {
       if (cfg_int(l, "char_fix", &v)) g_cf_on = v != 0;
       if (cfg_int(l, "sharpness", &v) && v >= 0 && v <= 3) g_sharp = v;
       if (cfg_int(l, "colour", &v) && v >= 0 && v <= 3) g_colour = v;
+      if (cfg_int(l, "hud_mask", &v)) g_hud_on = v != 0;
+      if (cfg_int(l, "scene_cuts", &v)) g_cuts_on = v != 0;
     }
     fclose(c);
   }
-  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d sharpness=%d colour=%d (L1+R1+Touchpad opens the menu)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour);
+  if (log) fprintf(log, "gk menu: frame_gen=%d fps_counter=%d fps_lock=%d char_fix=%d sharpness=%d colour=%d hud_mask=%d scene_cuts=%d (L1+R1+Touchpad opens the menu)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour, g_hud_on, g_cuts_on);
 }
 static void gk_settings_save(void) {
   FILE *c = fopen(GK_MENU_CFG ".tmp", "w");
   if (!c) return;
-  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\nsharpness=%d\ncolour=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour);
+  fprintf(c, "frame_gen=%d\nfps_counter=%d\nfps_lock=%d\nchar_fix=%d\nsharpness=%d\ncolour=%d\nhud_mask=%d\nscene_cuts=%d\n", g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour, g_hud_on, g_cuts_on);
   fflush(c); fsync(fileno(c));             /* on disk before a cold reboot */
   fclose(c);
   rename(GK_MENU_CFG ".tmp", GK_MENU_CFG);
@@ -162,8 +164,9 @@ static int gk_wrap(const char *s, int w, char out[][MH_UI_COLS + 1], int nl) {
 }
 
 /* ---- pages ---- */
-enum { GP_MAIN, GP_PATCHES, GP_XML };
-enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_SHARP, GM_COLOUR, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GP_MAIN, GP_PATCHES, GP_XML, GP_PICTURE };
+enum { GM_FG, GM_RATE, GM_LOCK, GM_FPS, GM_CF, GM_PICTURE, GM_PATCHES, GM_CLOSE, GM_N };
+enum { GI_SHARP, GI_COLOUR, GI_HUD, GI_CUTS, GI_BACK, GI_N };
 enum { GQ_MB, GQ_WEATHER, GQ_PERF, GQ_XMLON, GQ_XML, GQ_BACK, GQ_N };
 #define GK_XML_ROWS 7                       /* rows 3..9; 10: state, 11-12: the note */
 static struct gk_patch_cfg g_pcfg, g_pcfg_boot;
@@ -355,9 +358,11 @@ static void gk_hdr_push(pid_t pid, int hdr) {
 #define GK_UI_SHARP 5
 /* UI buffer byte 6: the colour look (gk/sharpen.comp, same passes: 0 off, 1 subtle, 2 vivid, 3 cinema) */
 #define GK_UI_COLOUR 6
+/* UI buffer byte 7: 1 when the UI mask runs, so the sharpening and colour leave the HUD's blocks alone (gk/sharpen.comp) */
+#define GK_UI_HUDMASK 7
 static void gk_sharp_push(pid_t pid) {
-  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour;
-  kernel_proc_copyin(pid, &g_ui[GK_UI_SHARP], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_SHARP, 2);
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour; g_ui[GK_UI_HUDMASK] = (uint8_t)gk_hud_live();
+  kernel_proc_copyin(pid, &g_ui[GK_UI_SHARP], MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui) + GK_UI_SHARP, 3);
 }
 /* the header (gk/menu_gk.comp): row 0 the name (style 5), row 1 the page (style 8), row 2 the state (style 7) */
 static void gk_header(const char *page) {
@@ -373,7 +378,7 @@ static void gk_ui_build(void) {
   memset(g_ui, 0, GK_UI_BAR);               /* the status bar keeps its text */
   *(uint32_t *)g_ui = g_menu_open ? 1u : 0u;
   g_ui[GK_UI_HDR] = (uint8_t)g_gk_hdr;
-  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour;
+  g_ui[GK_UI_SHARP] = (uint8_t)g_sharp; g_ui[GK_UI_COLOUR] = (uint8_t)g_colour; g_ui[GK_UI_HUDMASK] = (uint8_t)gk_hud_live();
   char v[96], d[96];
   if (g_page == GP_MAIN) {
     gk_header("  GTA VI  ·  2X LSFG  ·  " LPZ_VERSION);
@@ -389,20 +394,9 @@ static void gk_ui_build(void) {
 #else
     gk_item(7, g_sel == GM_CF, "Character fix", "N/A", GV_INFO);
 #endif
-#ifdef GK_SHARP
-    if (g_sh_avail) gk_item(8, g_sel == GM_SHARP, "Sharpness", GK_SHARP_NAME[g_sharp], g_sharp ? GV_NUM : GV_OFF);
-    else gk_item(8, g_sel == GM_SHARP, "Sharpness", "N/A", GV_INFO);
-#else
-    gk_item(8, g_sel == GM_SHARP, "Sharpness", "N/A", GV_INFO);
-#endif
-#ifdef GK_SHARP
-    if (g_sh_avail) gk_item(9, g_sel == GM_COLOUR, "Colour", GK_COLOUR_NAME[g_colour], g_colour ? GV_NUM : GV_OFF);
-    else gk_item(9, g_sel == GM_COLOUR, "Colour", "N/A", GV_INFO);
-#else
-    gk_item(9, g_sel == GM_COLOUR, "Colour", "N/A", GV_INFO);
-#endif
-    ui_action(10, g_sel == GM_PATCHES, "Game patches  >");
-    ui_action(11, g_sel == GM_CLOSE, "Save and close");
+    ui_action(8, g_sel == GM_PICTURE, "Picture  >");
+    ui_action(9, g_sel == GM_PATCHES, "Game patches  >");
+    ui_action(10, g_sel == GM_CLOSE, "Save and close");
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
     switch (g_sel) {
       case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
@@ -417,13 +411,34 @@ static void gk_ui_build(void) {
         break;
       case GM_FPS: snprintf(d, sizeof d, "     FPS, CPU, GPU and RAM at the top."); break;
       case GM_CF: snprintf(d, sizeof d, "     Player from the real frame (no cuts)."); break;
-      case GM_SHARP: snprintf(d, sizeof d, "     AMD RCAS on real and generated frames."); break;
-      case GM_COLOUR: snprintf(d, sizeof d, "     %s", g_colour == 1 ? "A touch more colour and depth." : g_colour == 2 ? "Richer colour, more contrast." :
-                                                   g_colour == 3 ? "Deep contrast, softer colour." : "Vibrance and contrast, all frames."); break;
+      case GM_PICTURE: snprintf(d, sizeof d, "     Sharpness, colour, HUD and camera cuts."); break;
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
     ui_line(12, 6, d);
+  } else if (g_page == GP_PICTURE) {
+    gk_header("  PICTURE  ·  APPLIES AT ONCE");
+    if (g_sh_avail) {
+      gk_item(3, g_sel == GI_SHARP, "Sharpness", GK_SHARP_NAME[g_sharp], g_sharp ? GV_NUM : GV_OFF);
+      gk_item(4, g_sel == GI_COLOUR, "Colour", GK_COLOUR_NAME[g_colour], g_colour ? GV_NUM : GV_OFF);
+    } else {
+      gk_item(3, g_sel == GI_SHARP, "Sharpness", "N/A", GV_INFO);
+      gk_item(4, g_sel == GI_COLOUR, "Colour", "N/A", GV_INFO);
+    }
+    if (g_po_avail & 1) gk_onoff_item(5, g_sel == GI_HUD, "HUD from the real frame", g_hud_on);
+    else gk_item(5, g_sel == GI_HUD, "HUD from the real frame", "N/A", GV_INFO);
+    if (g_po_avail & 2) gk_onoff_item(6, g_sel == GI_CUTS, "Camera cuts", g_cuts_on);
+    else gk_item(6, g_sel == GI_CUTS, "Camera cuts", "N/A", GV_INFO);
+    ui_action(8, g_sel == GI_BACK, "<  Back");
+    switch (g_sel) {
+      case GI_SHARP: snprintf(d, sizeof d, "     AMD RCAS on real and generated frames."); break;
+      case GI_COLOUR: snprintf(d, sizeof d, "     %s", g_colour == 1 ? "A touch more colour and depth." : g_colour == 2 ? "Richer colour, more contrast." :
+                                                   g_colour == 3 ? "Deep contrast, softer colour." : "Vibrance and contrast, all frames."); break;
+      case GI_HUD: snprintf(d, sizeof d, "     Minimap and text steady in generated frames."); break;
+      case GI_CUTS: snprintf(d, sizeof d, "     No blend of two shots at a cutscene cut."); break;
+      default: snprintf(d, sizeof d, "     Back to the main page."); break;
+    }
+    ui_line(11, 6, d);
   } else if (g_page == GP_PATCHES) {
     gk_header("  GAME PATCHES  ·  NEXT LAUNCH");
     gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
@@ -500,8 +515,8 @@ static void gk_menu_close(FILE *log) {
   g_menu_open = 0; g_page = GP_MAIN; g_sel = 0;
   gk_settings_save();
   if (gk_pcfg_changed()) gk_patch_cfg_save(&g_pcfg);
-  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d sharpness=%d colour=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
-                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
+  if (log) fprintf(log, "gk menu: closed (fg=%d fps=%d lock=%d char_fix=%d sharpness=%d colour=%d hud_mask=%d scene_cuts=%d target=%d patches mb=%d weather=%d perf=%d xml=%d)\n",
+                   g_set.fg, g_set.fps, g_gk_lock, g_cf_on, g_sharp, g_colour, g_hud_on, g_cuts_on, g_pcfg.target_fps, g_pcfg.motion_blur_off, g_pcfg.weather_fix,
                    g_pcfg.perf_graphics, g_pcfg.xml);
   if (gk_pcfg_changed()) notify("gk-lzp-lsfg: frame-rate and game patch changes apply after a cold reboot");
 }
@@ -531,7 +546,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
       if (pressed & (BT_UP | BT_DOWN)) g_repeat_ms = now_ms + 350;
       else if (now_ms >= g_repeat_ms) { nav |= b & (BT_UP | BT_DOWN); g_repeat_ms = now_ms + 120; }
     }
-    int nit = g_page == GP_MAIN ? GM_N : g_page == GP_PATCHES ? GQ_N : (g_nxml ? g_nxml : 1);
+    int nit = g_page == GP_MAIN ? GM_N : g_page == GP_PICTURE ? GI_N : g_page == GP_PATCHES ? GQ_N : (g_nxml ? g_nxml : 1);
     if (nav & BT_UP) { g_sel = (g_sel + nit - 1) % nit; changed = 1; }
     if (nav & BT_DOWN) { g_sel = (g_sel + 1) % nit; changed = 1; }
     if (g_page == GP_XML) {                            /* keep the selection on screen */
@@ -565,7 +580,11 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
           snprintf(g_msg, sizeof g_msg, "  Not in this build");
 #endif
           break;
-        case GM_SHARP: {
+        case GM_PICTURE: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PICTURE; g_sel = 0; } break;
+        case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
+        case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;
+      } else if (g_page == GP_PICTURE) switch (g_sel) {
+        case GI_SHARP: {
 #ifdef GK_SHARP
           if (!g_sh_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
           const int was = g_sharp || g_colour;
@@ -577,7 +596,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
 #endif
           break;
         }
-        case GM_COLOUR: {
+        case GI_COLOUR: {
 #ifdef GK_SHARP
           if (!g_sh_avail) { snprintf(g_msg, sizeof g_msg, "  Not available with this pack"); break; }
           const int was = g_sharp || g_colour;
@@ -589,8 +608,17 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
 #endif
           break;
         }
-        case GM_PATCHES: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = GP_PATCHES; g_sel = 0; } break;
-        case GM_CLOSE: if (pressed & BT_CROSS) { gk_menu_close(log); live = 1; } break;
+        case GI_HUD:
+          if (!(g_po_avail & 1)) { snprintf(g_msg, sizeof g_msg, "  Not available (switch file or pack)"); break; }
+          g_hud_on = !g_hud_on; gk_po_live(pid); gk_sharp_push(pid);
+          if (log) fprintf(log, "gk menu: HUD from the real frame %s\n", g_hud_on ? "on" : "off");
+          break;
+        case GI_CUTS:
+          if (!(g_po_avail & 2)) { snprintf(g_msg, sizeof g_msg, "  Not available (switch file or pack)"); break; }
+          g_cuts_on = !g_cuts_on; gk_po_live(pid);
+          if (log) fprintf(log, "gk menu: camera cuts %s\n", g_cuts_on ? "on" : "off");
+          break;
+        case GI_BACK: if (pressed & (BT_CROSS | BT_LEFT)) { g_page = GP_MAIN; g_sel = GM_PICTURE; } break;
       } else if (g_page == GP_PATCHES) switch (g_sel) {
         case GQ_MB: g_pcfg.motion_blur_off = !g_pcfg.motion_blur_off; break;
         case GQ_WEATHER: g_pcfg.weather_fix = !g_pcfg.weather_fix; break;
@@ -622,6 +650,7 @@ static void gk_menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     if (pressed & BT_CIRCLE) {
       if (g_page == GP_XML) { g_page = GP_PATCHES; g_sel = GQ_XML; changed = 1; }
       else if (g_page == GP_PATCHES) { g_page = GP_MAIN; g_sel = GM_PATCHES; changed = 1; }
+      else if (g_page == GP_PICTURE) { g_page = GP_MAIN; g_sel = GM_PICTURE; changed = 1; }
       else { gk_menu_close(log); changed = live = 1; }
     }
   }

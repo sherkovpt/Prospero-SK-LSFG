@@ -19,5 +19,5 @@ c() { # name pass bindings
   LD_PRELOAD=$SHIM RADVC_CACHE=$1.cache python3 ../../shaders/radvc.py $1.spv $3 0 "" > /dev/null 2>&1
   printf "%-10s %6s bytes  scratch=%s  vgprs=%s\n" $1 $(stat -c %s $1.bin) $(grep -c 'scratch_' $1.txt || true) "$(grep -m1 -io 'vgprs: *[0-9]*' $1.txt || true)"
 }
-c sh_edges 0 3,7,7               # the real frame, UI buffer, EDGE
-c sh_rcas  1 3,7,7               # the real frame, UI buffer, EDGE
+c sh_edges 0 3,7,7,7             # the real frame, UI buffer, EDGE, post.comp's UIB
+c sh_rcas  1 3,7,7,7             # the real frame, UI buffer, EDGE, post.comp's UIB

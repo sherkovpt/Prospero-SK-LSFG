@@ -33,14 +33,15 @@ panel never flickers between real and generated frames. It starts again when the
 
 | Page | Rows |
 | --- | --- |
-| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Character fix (On/Off, applies at once), Sharpness (Off / Low / Medium / High), Colour (Off / Subtle / Vivid / Cinema), Game patches >, Save and close |
+| **Main** | Frame generation (On/Off), Frame rate (30 / 60, 40 / 80, 50 / 100), FPS lock (On/Off), Status bar (On/Off), Character fix (On/Off, applies at once), Picture >, Game patches >, Save and close |
+| **Picture** | Sharpness (Off / Low / Medium / High), Colour (Off / Subtle / Vivid / Cinema), HUD from the real frame (On/Off), Camera cuts (On/Off). All apply at once |
 | **Game patches** | Motion blur off, Weather variation fix, Performance graphics, XML patches (Apply/Ignore), Your XML patches > |
 | **XML patches** | One row per entry found at this launch, with On / Off / N/A. Below the list: the entry's state at this launch and its note (or why it was skipped) over two lines, and a warning when it conflicts with another entry that is on |
 
 Files written by the menu:
 
 - `/data/lpz/gk-menu.txt`: `frame_gen=`, `fps_counter=`, `fps_lock=`, `char_fix=`, `sharpness=` (0 to 3),
-  `colour=` (0 to 3). These apply immediately.
+  `colour=` (0 to 3), `hud_mask=`, `scene_cuts=`. These apply immediately.
 - `/data/lpz/gk-patches.txt`: `motion_blur_off=`, `weather_fix=`, `perf_graphics=`, `xml_patches=`,
   `target_fps=` (30, 40 or 50).
 - `/data/lpz/switches/xml-<id>`: an empty file means that XML entry is switched on.
@@ -53,7 +54,7 @@ Optional files for testing, read when the game starts:
   character fix, sharpening and colour, UI mask and scene cuts, status bar), written to
   `/data/lpz/mihawk.txt` every 10 seconds.
 - `/data/lpz/switches/no-ui-mask`, `/data/lpz/switches/no-scene-cuts`: leave out the HUD mask or the
-  camera cut handling (both: their passes are not added).
+  camera cut handling (both: their passes are not added). The Picture page then shows N/A for it.
 - `/data/lpz/switches/ui-mask-debug`: tints what they change, cyan where the HUD comes from the real
   frame and magenta on a generated frame replaced at a camera cut.
 - `/data/lpz/switches/charfix-window`: a text file with four numbers, `left right top bottom` in
@@ -120,7 +121,9 @@ what they do every 10 seconds (`UI mask: ...`).
   frame. The frame is cut into 64×64 tiles, each loaded into shared memory with a ring of neighbours
   taken from a 2 MB copy of all tile edges, so no pixel is read after another group wrote it. Low,
   Medium and High take 1, 1.6 and 2.2 times RCAS's step, kept between the darkest and brightest of the
-  pixel and its four neighbours (no halo). The compass bar and the minimap are left alone. About 0.44 ms.
+  pixel and its four neighbours (no halo). The HUD is left alone: with the HUD mask on, every 4×4 block
+  the last frame's mask marks (grown by one block) keeps its pixels, so text, the minimap and markers
+  keep their colours and get no halo; with it off, the compass bar and the minimap's box. About 0.45 ms.
 - **Colour.** Subtle, Vivid or Cinema: vibrance (the less saturated colours lifted most; Cinema slightly
   desaturates) and an S curve on the luma, the colour scaled with it so hues stay. Cinema also warms the
   highlights and cools the shadows in SDR. In HDR the curve stays below PQ 0.58 (about 200 nits). It runs
