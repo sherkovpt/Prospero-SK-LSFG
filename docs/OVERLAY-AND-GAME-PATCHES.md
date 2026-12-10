@@ -50,7 +50,8 @@ Optional files for testing, read when the game starts:
   character fix, status bar), written to `/data/lpz/mihawk.txt` every 10 seconds.
 - `/data/lpz/switches/charfix-window`: a text file with four numbers, `left right top bottom` in
   thousandths of the screen, the area where the character fix looks for the player. Default
-  `250 750 0 1000` (the middle half of the width); `0 1000 0 1000` is the whole screen. Switching the
+  `250 750 0 800` (the middle half of the width, down to 80 % of the height so the subtitles stay out of
+  it); `0 1000 0 1000` is the whole screen. Switching the
   character fix off and on in the menu reads it again.
 - `/data/lpz/switches/charfix-debug`: tints what the character fix changes, green on the player and
   magenta around her.

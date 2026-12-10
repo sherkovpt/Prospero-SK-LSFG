@@ -21,9 +21,12 @@
 
 #define GK_CF_DEBUG_FLAG "/data/lpz/switches/charfix-debug"   /* tints what the fix changed: green her, magenta around */
 /* the centre window the mask looks for her in (charfix.comp pass 2), in 1/1000 of the screen: a text file with
- * "left right top bottom", e.g. "250 750 0 1000"; "0 1000 0 1000" is the whole screen (as v0.1.6). Read at every push. */
+ * "left right top bottom", e.g. "250 750 0 800"; "0 1000 0 1000" is the whole screen (as v0.1.6). Read at every push.
+ * The default stops at 80 % of the height: the subtitles at the bottom have no depth or vectors of their own, so in
+ * conversations (the people large and near the centre) the fix took them for part of a person and they shook and
+ * ghosted. With the 48 px margin the fix still reaches about 84 %; the head never comes that low. */
 #define GK_CF_WIN_FILE "/data/lpz/switches/charfix-window"
-#define GK_CF_WIN_DEFAULT {250, 750, 0, 1000}
+#define GK_CF_WIN_DEFAULT {250, 750, 0, 800}
 #define GK_CF_E_WIN 26                                           /* e[26..29] */
 #define GK_CF_NPASS 7
 #define GK_CF_E_RW 12
