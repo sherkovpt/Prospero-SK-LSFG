@@ -29,19 +29,21 @@
 
 ## What's new
 
-### v0.1.7 · 9 December 2026
+### 9 December 2026 · v0.1.5 to v0.1.7
+
+**v0.1.7**
 
 - **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image. The character
   fix costs almost nothing with nobody near the centre, and the status bar nothing when it is off.
 - **Cleaner menu close:** no trace of the panel in the first generated frame after it closes.
 
-### v0.1.6 · 9 December 2026
+**v0.1.6**
 
 - **Character fix works through explosions, fire and smoke:** the player's head no longer cuts there.
 - **Lighter:** the character fix costs less GPU time, and none at all when it is off.
 - **Smaller status bar:** a small see-through bar at the top centre that no longer covers the health bar.
 
-### v0.1.5 · 9 December 2026
+**v0.1.5**
 
 - **Character fix:** no more cuts and flicker on the player's head and hair in generated frames when
   the camera turns fast. On by default; the menu's new **Character fix** row turns it off.
