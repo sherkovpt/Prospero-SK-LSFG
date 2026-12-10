@@ -31,22 +31,42 @@
 
 ### 10 December 2026 · v0.1.8
 
-- **Steady subtitles in conversations:** with the character fix on, the subtitles no longer shake or
-  ghost when people stand close to the camera.
+- **Steady subtitles in conversations:** subtitles are drawn over the scene with no depth or motion
+  vectors of their own. With a person close to the camera, the character fix's depth mask took them for
+  part of that person and moved them with that person's motion, so they shook and ghosted. The mask's
+  centre window now ends at 80 % of the screen height (about 84 % with the 48 px margin it grows by), so
+  the subtitles are left to LSFG while the head and hair keep the fix.
 
 ### 9 December 2026 · v0.1.6 to v0.1.7
 
 **v0.1.7**
 
-- **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image. The character
-  fix costs almost nothing with nobody near the centre, and the status bar nothing when it is off.
-- **Cleaner menu close:** no trace of the panel in the first generated frame after it closes.
+- **Lighter on the GPU:** about 0.5 ms less GPU time per real frame, with the same image, measured per
+  pass with GPU timestamps on the console:
+  - LSFG's motion passes: the barrier between two passes now only invalidates the caches; the full L2
+    write-back runs once at the start and once at the end of each frame's work. 1.09 ms → 0.81 ms.
+  - Character fix: the player is looked for inside a centre window. The record, fix and depth-save
+    passes run a fixed number of thread groups over just the box around the grown mask, so with nobody
+    near the centre they finish at once. About 0.75 ms → 0.5 ms.
+  - The menu's passes are left out of the frame generation command lists (the menu pauses frame
+    generation anyway). So are the status bar's when it is Off.
+- **Cleaner menu close:** the panel leaves the screen 120 ms before frame generation resumes, so it is
+  never blended into the first generated frame.
 
 **v0.1.6**
 
-- **Character fix works through explosions, fire and smoke:** the player's head no longer cuts there.
-- **Lighter:** the character fix costs less GPU time, and none at all when it is off.
-- **Smaller status bar:** a small see-through bar at the top centre that no longer covers the health bar.
+- **Character fix through explosions, fire and smoke:** these break the game's motion vectors (NaN, or
+  over 400 px) over half the screen for seconds. The fix used to switch off. Now each broken vector is
+  replaced, by the screen's mean good vector for the background and by zero for the player (the camera
+  follows the player). Only a texture that is almost entirely broken (a menu, a loading screen) turns
+  the fix off.
+- **Lighter:** the head fix's depth and vector tests run once per render pixel, in a record pass. The
+  4K pass does only the colour tests, through a hardware bilinear sampler. With the fix Off, its passes
+  leave the command lists.
+- **Smaller status bar:** our own shader replaces the pack's counter with a 48 px see-through pill.
+  Generated frames already contain the bar and get it drawn again, so every drawing step is idempotent:
+  a brightness cap instead of a blend, max for the text, opaque edges. The pill is never darker in
+  generated frames and never flickers.
 
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
