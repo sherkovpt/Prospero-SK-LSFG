@@ -2,7 +2,7 @@
 
 Prospero-SK-LSFG is the tested gk-lzp-lsfg v0.9 profile (2× LSFG, dynamic render scale 40–50 %, HDR auto, 120 Hz) plus:
 
-- an **in-game overlay menu** in a sunset-glass theme and a small see-through **status bar** at the top
+- an **in-game overlay menu** in an aurora-glass theme and a small see-through **status bar** at the top
   centre of the screen, drawn into the game's frame (see [Theme](#theme));
 - **picture passes** of its own: the HUD from the real frame in generated frames, camera cuts, sharpness
   and colour (see [Picture](#picture));
@@ -135,10 +135,18 @@ The panel and the status bar are drawn by `source/mihawk/gk/menu_gk.comp` and `o
 At load, mihawk appends their code after the pack's code and points the pack's `menu` and `overlay`
 kernel entries at it (`gk/gk_theme.h`). The private pack does not need rebuilding.
 
-- The panel keeps the bindings and the 1472×1088 box of the pack's menu. It is dark glass over the
-  game with a thin sunset rim (pink, orange, amber) and a soft glow; a bold title in the same gradient
-  with a small striped sun; a state line (real and shown FPS, HDR or SDR); hairline dividers; every
-  value in a pill of its colour, and the selected row in a glowing outline with arrows in its pill.
+- The panel keeps the bindings and the 1472×1088 box of the pack's menu. It is frosted glass: the
+  game behind it dimmed, desaturated and tinted, with grain and soft aurora light, a shadow and a rim
+  that is warmer at the top. The header has the app's mark (a sunset squircle with a striped sun), the
+  name, the page in small type and state chips (real and shown FPS, HDR or SDR). Every row is a card
+  with a line icon; On/Off values are toggle switches, the others pills of their colour (with arrows on
+  the selected row), and links end in a chevron. The selected card has a sunset gradient and an accent
+  bar. Descriptions and the footer are in small type, and the footer shows the controller's buttons.
+- What the panel draws comes from the UI buffer mihawk writes (`gk_menu.h`): the low 4 bits of a row's
+  style byte are its style (5 title, 8 page, 7 chips, 6 description, 3 dim, 4 notice), the high 4 bits
+  its icon (1 to 15); a value's kind 5 or 6 is a switch on or off; bytes 0x80 to 0x84 in the text are
+  the controller's buttons. `tools/menu_preview.py` runs the shader on the CPU (Mesa lavapipe) and
+  writes a PNG of a page, so a change can be seen without a PS5.
 - The bar is drawn in every frame, real and generated. The pack's save/restore of the old counter box
   is dropped: it repainted the frame on screen while the next was generated, and the bar blinked when
   the scan-out reached the top rows during that time. A generated frame therefore already holds the

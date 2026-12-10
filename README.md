@@ -29,7 +29,20 @@
 
 ## What's new
 
-### 10 December 2026 · v0.1.8 to v0.1.10
+### 10 December 2026 · v0.1.9 to v0.1.11
+
+**v0.1.11**
+
+- **Aurora glass menu:** the panel is frosted glass. The game behind it is dimmed, desaturated and
+  tinted, with grain and soft aurora light. The header has the app's mark (a sunset squircle with a
+  striped sun), the page in small type and chips for real FPS, shown FPS and HDR or SDR. Each row is a
+  card with a line icon (15, drawn in the shader from the high 4 bits of the row's style byte). On/Off
+  values are toggle switches, the other values pills, and links end in a chevron. The selected card
+  has a sunset gradient and an accent bar. Descriptions, the page and the footer use the font at 1×,
+  and the footer shows the controller's buttons. Same bindings and box as before: only the shader and
+  the bytes mihawk writes changed.
+- **New banner**, drawn by `tools/make_banner.py` with the real menu in it. `tools/menu_preview.py`
+  runs the menu shader on the CPU (Mesa lavapipe), so the menu can be seen without a PS5.
 
 **v0.1.10**
 
@@ -60,14 +73,6 @@
   the sharpness. In HDR the curve stays below about 200 nits, so highlights are never pushed up.
 - **New menu look:** dark glass panel with a sunset rim, a bold sunset title, a state line (real and
   shown FPS, HDR or SDR), every value in a coloured pill and the selected row in a glowing outline.
-
-**v0.1.8**
-
-- **Steady subtitles in conversations:** subtitles are drawn over the scene with no depth or motion
-  vectors of their own. With a person close to the camera, the character fix's depth mask took them for
-  part of that person and moved them with that person's motion, so they shook and ghosted. The mask's
-  centre window now ends at 80 % of the screen height (about 84 % with the 48 px margin it grows by), so
-  the subtitles are left to LSFG while the head and hair keep the fix.
 
 Older versions: [releases page](https://github.com/sherkovpt/Prospero-SK-LSFG/releases).
 
@@ -174,8 +179,9 @@ This writes `install/payload/prospero-sk-lsfg.elf`. The ELF contains no Lossless
   no-Guard pack. The ZIP holds no DLL and no shader.
 - The menu and status bar shaders are in `source/mihawk/gk/`. `source/mihawk/gk/compile.sh` rebuilds
   them (glslang and Mesa RADV), and `tools/mk_gk_kernels.py` regenerates `gk_kernels.h`.
-- `tools/make_banner.py` draws the banner above, and `tools/make_icon.py` the payload icon and `icons.json`,
-  the icon catalog Payload Manager reads (numpy and Pillow).
+- `tools/menu_preview.py` runs the menu shader on the CPU (Mesa lavapipe) and writes a PNG, so the menu can be
+  seen without a PS5. `tools/make_banner.py` draws the banner above with that render of the menu in it, and
+  `tools/make_icon.py` the payload icon and `icons.json`, the icon catalog Payload Manager reads (numpy and Pillow).
 
 ## Credits and license
 

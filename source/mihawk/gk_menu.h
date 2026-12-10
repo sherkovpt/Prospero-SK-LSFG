@@ -189,7 +189,16 @@ static void gk_pace_push(pid_t pid) {
 }
 
 /* ---- value colours (gk/menu_gk.comp): per row, the column where the value starts and its colour ---- */
-enum { GV_NONE, GV_ON, GV_OFF, GV_NUM, GV_INFO };
+enum { GV_NONE, GV_ON, GV_OFF, GV_NUM, GV_INFO, GV_SWON, GV_SWOFF };   /* SWON / SWOFF: drawn as a toggle switch */
+/* the row's icon (gk/menu_gk.comp): the high 4 bits of its style byte */
+enum { GIC_NONE, GIC_FRAMES, GIC_GAUGE, GIC_LOCK, GIC_BARS, GIC_PERSON, GIC_PICTURE, GIC_GEAR, GIC_POWER, GIC_DIAMOND,
+       GIC_PALETTE, GIC_LAYERS, GIC_CUT, GIC_BACK, GIC_DOC, GIC_CLOUD };
+static void gk_icon(int row, int id) { g_ui[64 + MH_UI_ROWS * MH_UI_COLS + row] = (uint8_t)((g_ui[64 + MH_UI_ROWS * MH_UI_COLS + row] & 15) | id << 4); }
+/* a description line: small text, lined up with the labels */
+static void gk_desc(int row, const char *s) {
+  char v[96]; while (*s == ' ') s++;
+  snprintf(v, sizeof v, "      %s", s); ui_line(row, 6, v);
+}
 /* the value ends 3 columns from the right edge, the same with the row selected or not; GK_UI_VCLR holds its colour in
  * the low 4 bits and its length in the high 4 (the shader draws a pill around it, and the arrows on the selected row) */
 static void gk_item(int row, int sel, const char *label, const char *value, int colour) {
@@ -204,7 +213,7 @@ static void gk_item(int row, int sel, const char *label, const char *value, int 
   ui_line(row, sel ? 2 : 0, l);
   g_ui[GK_UI_VCOL + row] = (uint8_t)col; g_ui[GK_UI_VCLR + row] = (uint8_t)(colour | (vv < 15 ? vv : 15) << 4);
 }
-static void gk_onoff_item(int row, int sel, const char *label, int v) { gk_item(row, sel, label, v ? "On" : "Off", v ? GV_ON : GV_OFF); }
+static void gk_onoff_item(int row, int sel, const char *label, int v) { gk_item(row, sel, label, v ? "On" : "Off", v ? GV_SWON : GV_SWOFF); }
 static const char *gk_rate_name(int fps) { return fps == 30 ? "30 / 60" : fps == 50 ? "50 / 100" : "40 / 80"; }
 
 static void gk_trunc(char *d, size_t cap, const char *s, int maxc) {
@@ -367,11 +376,12 @@ static void gk_sharp_push(pid_t pid) {
 /* the header (gk/menu_gk.comp): row 0 the name (style 5), row 1 the page (style 8), row 2 the state (style 7) */
 static void gk_header(const char *page) {
   char v[96];
-  ui_line(0, 5, "  PROSPERO-SK-LSFG");
-  ui_line(1, 8, page);
+  ui_line(0, 5, "    PROSPERO-SK-LSFG");            /* after the app's mark */
+  while (*page == ' ') page++;
+  snprintf(v, sizeof v, "          %s", page); ui_line(1, 8, v);
   const int sfps = gk_session_fps();
-  if (g_set.fg) snprintf(v, sizeof v, "  %d REAL  \xc2\xb7  %d SHOWN  \xc2\xb7  %s", sfps, 2 * sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
-  else snprintf(v, sizeof v, "  %d REAL  \xc2\xb7  FRAME GEN OFF  \xc2\xb7  %s", sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
+  if (g_set.fg) snprintf(v, sizeof v, "    %d REAL  \xc2\xb7   %d SHOWN  \xc2\xb7   %s", sfps, 2 * sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
+  else snprintf(v, sizeof v, "    %d REAL  \xc2\xb7   FRAME GEN OFF  \xc2\xb7   %s", sfps, g_gk_hdr ? "HDR 10-BIT" : "SDR 8-BIT");
   ui_line(2, 7, v);
 }
 static void gk_ui_build(void) {
@@ -397,6 +407,8 @@ static void gk_ui_build(void) {
     ui_action(8, g_sel == GM_PICTURE, "Picture  >");
     ui_action(9, g_sel == GM_PATCHES, "Game patches  >");
     ui_action(10, g_sel == GM_CLOSE, "Save and close");
+    gk_icon(3, GIC_FRAMES); gk_icon(4, GIC_GAUGE); gk_icon(5, GIC_LOCK); gk_icon(6, GIC_BARS); gk_icon(7, GIC_PERSON);
+    gk_icon(8, GIC_PICTURE); gk_icon(9, GIC_GEAR); gk_icon(10, GIC_POWER);
     int non = 0; for (int i = 0; i < g_nxml; i++) non += g_xml[i].on;
     switch (g_sel) {
       case GM_FG: snprintf(d, sizeof d, "     One generated frame per real frame."); break;
@@ -415,7 +427,7 @@ static void gk_ui_build(void) {
       case GM_PATCHES: snprintf(d, sizeof d, "     %d XML entr%s found, %d switched on", g_nxml, g_nxml == 1 ? "y" : "ies", non); break;
       default: snprintf(d, sizeof d, "     Saves the settings and closes."); break;
     }
-    ui_line(12, 6, d);
+    gk_desc(12, d);
   } else if (g_page == GP_PICTURE) {
     gk_header("  PICTURE  ·  APPLIES AT ONCE");
     if (g_sh_avail) {
@@ -429,7 +441,8 @@ static void gk_ui_build(void) {
     else gk_item(5, g_sel == GI_HUD, "HUD from the real frame", "N/A", GV_INFO);
     if (g_po_avail & 2) gk_onoff_item(6, g_sel == GI_CUTS, "Camera cuts", g_cuts_on);
     else gk_item(6, g_sel == GI_CUTS, "Camera cuts", "N/A", GV_INFO);
-    ui_action(8, g_sel == GI_BACK, "<  Back");
+    ui_action(8, g_sel == GI_BACK, "Back");
+    gk_icon(3, GIC_DIAMOND); gk_icon(4, GIC_PALETTE); gk_icon(5, GIC_LAYERS); gk_icon(6, GIC_CUT); gk_icon(8, GIC_BACK);
     switch (g_sel) {
       case GI_SHARP: snprintf(d, sizeof d, "     AMD RCAS on real and generated frames."); break;
       case GI_COLOUR: snprintf(d, sizeof d, "     %s", g_colour == 1 ? "A touch more colour and depth." : g_colour == 2 ? "Richer colour, more contrast." :
@@ -438,7 +451,7 @@ static void gk_ui_build(void) {
       case GI_CUTS: snprintf(d, sizeof d, "     No blend of two shots at a cutscene cut."); break;
       default: snprintf(d, sizeof d, "     Back to the main page."); break;
     }
-    ui_line(11, 6, d);
+    gk_desc(11, d);
   } else if (g_page == GP_PATCHES) {
     gk_header("  GAME PATCHES  ·  NEXT LAUNCH");
     gk_onoff_item(3, g_sel == GQ_MB, "Motion blur off", g_pcfg.motion_blur_off);
@@ -447,7 +460,8 @@ static void gk_ui_build(void) {
     gk_item(6, g_sel == GQ_XMLON, "XML patches", g_pcfg.xml ? "Apply" : "Ignore", g_pcfg.xml ? GV_ON : GV_OFF);
     snprintf(v, sizeof v, "Your XML patches (%d)  >", g_nxml);
     ui_action(8, g_sel == GQ_XML, v);
-    ui_action(10, g_sel == GQ_BACK, "<  Back");
+    ui_action(10, g_sel == GQ_BACK, "Back");
+    gk_icon(3, GIC_FRAMES); gk_icon(4, GIC_CLOUD); gk_icon(5, GIC_GAUGE); gk_icon(6, GIC_DOC); gk_icon(8, GIC_DOC); gk_icon(10, GIC_BACK);
     static const char *const HELP[GQ_N] = {
       "     Motion blur smears generated frames.",
       "     Restores the story-mode weather cycle.",
@@ -456,14 +470,14 @@ static void gk_ui_build(void) {
       "     From /data/lpz/patches/*.xml",
       "",
     };
-    ui_line(11, 6, HELP[g_sel]);
+    gk_desc(11, HELP[g_sel]);
   } else {
     snprintf(v, sizeof v, "  XML PATCHES (%d)  ·  %s", g_nxml, g_pcfg.xml ? "NEXT LAUNCH" : "SET TO IGNORE");
     gk_header(v);
     if (!g_nxml) {
       ui_line(3, 0, "   No XML patches found at this launch.");
-      ui_line(5, 6, "     Copy .xml files to /data/lpz/patches/");
-      ui_line(6, 6, "     and restart the game.");
+      gk_desc(5, "Copy .xml files to /data/lpz/patches/");
+      gk_desc(6, "and restart the game.");
     }
     for (int r = 0; r < GK_XML_ROWS && g_xml_top + r < g_nxml; r++) {
       const struct gk_xml *x = &g_xml[g_xml_top + r];
@@ -471,6 +485,7 @@ static void gk_ui_build(void) {
       const char *val = na ? "N/A" : clash ? "On !" : x->on ? "On" : "Off";
       gk_trunc(d, sizeof d, x->name, MH_UI_COLS - 3 - 11);
       gk_item(3 + r, g_sel == g_xml_top + r, d, val, clash ? GV_NUM : x->on && !na ? GV_ON : GV_OFF);
+      gk_icon(3 + r, GIC_DOC);
     }
     if (g_nxml && g_sel < g_nxml) {
       const struct gk_xml *x = &g_xml[g_sel];
@@ -481,13 +496,13 @@ static void gk_ui_build(void) {
       else if (!strcmp(st, "skipped") || !strcmp(st, "na")) snprintf(d, sizeof d, "%s", st[0] == 's' ? "Skipped at this launch" : "Cannot be used");
       else snprintf(d, sizeof d, "Not applied at this launch");
       char st_line[MH_UI_COLS + 1]; snprintf(st_line, sizeof st_line, "%-*s%2d/%-2d", MH_UI_COLS - 8, d, g_sel + 1, g_nxml);
-      snprintf(v, sizeof v, "  %s", st_line);
+      snprintf(v, sizeof v, "      %s", st_line);
       ui_line(10, 3, v);
       /* the note in two lines; the second gives way to a conflict warning */
       const char *txt = (!strcmp(st, "skipped") || !strcmp(st, "na")) && x->why[0] ? x->why : x->note;
       char w[2][MH_UI_COLS + 1] = {{0}};
       int nl = gk_wrap(txt, MH_UI_COLS - 4, w, clash >= 0 ? 1 : 2);
-      for (int k = 0; k < nl; k++) { snprintf(v, sizeof v, "  %s", w[k]); ui_line(11 + k, 6, v); }
+      for (int k = 0; k < nl; k++) gk_desc(11 + k, w[k]);
       if (clash >= 0) {
         char nm[MH_UI_COLS]; gk_trunc(nm, sizeof nm, g_xml[clash].name, MH_UI_COLS - 22);
         snprintf(v, sizeof v, "  ! Not together with: %s", nm);
@@ -495,9 +510,10 @@ static void gk_ui_build(void) {
       }
     }
   }
-  snprintf(v, sizeof v, "  Quick on/off: %s", COMBOS[g_set.c_fg].name);
+  snprintf(v, sizeof v, "    Quick on/off: %s", COMBOS[g_set.c_fg].name);
   ui_line(13, 3, v);
-  ui_line(14, 3, g_page ? "  D-pad: select/change  ·  O: back" : "  D-pad: select/change  ·  O: close");
+  ui_line(14, 3, g_page ? "    \xc2\x84  Select     \xc2\x80  Change     \xc2\x81  Back"
+                        : "    \xc2\x84  Select     \xc2\x80  Change     \xc2\x81  Close");
   ui_line(15, 4, g_msg[0] ? g_msg : "");
 }
 
